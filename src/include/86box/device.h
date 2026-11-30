@@ -71,6 +71,8 @@
 
 #define CONFIG_MAC          (0 | CONFIG_TYPE_MAC)        /* N/A */
 
+#define CONFIG_ADVANCED     ((5 << CONFIG_SHIFT) | 1)   /* Starts the Advanced page. Use an empty name. */
+
 #define CONFIG_SUBTYPE_MASK (CONFIG_IS_STRING - 1)
 
 #define CONFIG_DEP          (16 << CONFIG_SHIFT)
@@ -271,6 +273,7 @@ extern void        device_migrate_config_bios(const void *priv, const char *name
 extern const char *device_get_config_string(const char *name);
 extern void        device_set_config_string(const char *str, const char *val);
 extern int         device_get_instance(void);
+extern const device_t *device_get_current(void);
 
 extern const char *device_get_internal_name(const device_t *dev);
 
