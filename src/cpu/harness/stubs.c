@@ -22,6 +22,8 @@
 #    include <sys/mman.h>
 #endif
 
+/* This file supplies pclog() itself. */
+#define PCLOG_IMPLEMENTATION
 #include <86box/86box.h>
 #include <86box/machine.h>
 #include <86box/device.h>
@@ -33,6 +35,8 @@
 #include <86box/pci.h>
 #include <86box/m_amstrad.h>
 #include <86box/sio.h>
+#include <86box/ini.h>
+#include <86box/config.h>
 
 #include "harness.h"
 
@@ -97,6 +101,44 @@ int
 machine_has_flags(int m, uintptr_t flags)
 {
     return !!(machines[m].flags & flags);
+}
+
+/* cpu_is_eligible() reads these for the PC-98 machines; the harness never
+   calls it, and its one machine is neither of them. */
+const device_t *
+machine_get_device(UNUSED(int m))
+{
+    return NULL;
+}
+
+int
+machine_pc9801vx_init(UNUSED(const machine_t *model))
+{
+    return 0;
+}
+
+int
+machine_pc9801bx4_init(UNUSED(const machine_t *model))
+{
+    return 0;
+}
+
+ini_t
+config_get_ini(void)
+{
+    return NULL;
+}
+
+ini_section_t
+ini_find_section(UNUSED(ini_t ini), UNUSED(const char *name))
+{
+    return NULL;
+}
+
+int
+ini_section_get_int(UNUSED(ini_section_t section), UNUSED(const char *name), int def)
+{
+    return def;
 }
 
 int
