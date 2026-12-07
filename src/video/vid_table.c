@@ -30,6 +30,7 @@
 #include <86box/plat.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
+#include <86box/vid_video_input.h>
 
 #include <86box/vid_cga.h>
 #include <86box/vid_ega.h>
@@ -37,6 +38,13 @@
 #include <86box/vid_colorplus.h>
 #include <86box/vid_xga_device.h>
 #include <86box/vid_ps55da2.h>
+
+#ifdef RDV2X_RESEARCH_CARD
+extern const device_t verite_v1000_device;
+extern const device_t verite_v2200_research_device;
+extern const device_t verite_diamond_s220_device;
+extern const device_t verite_hercules_thriller3d_device;
+#endif
 
 typedef struct video_card_t {
     const device_t *device;
@@ -114,6 +122,7 @@ video_cards[] = {
     { .device = &jvga_device,                                   .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tvga8900_device,                               .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tvga9000b_device,                              .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &mga_impression_plus_isa_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &et4000_isa_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     /* ISA16 */
     { .device = &mach64gx_isa_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -147,6 +156,7 @@ video_cards[] = {
     { .device = &radius_svga_multiview_mca_device,              .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &et4000_mca_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     /* VLB */
+    { .device = &mga_impression_plus_vlb_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mach32_vlb_device,                             .flags = VIDEO_FLAG_TYPE_8514      },
     { .device = &mach64gx_vlb_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mach64gx_xpression_vlb_device,                 .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -172,6 +182,10 @@ video_cards[] = {
     { .device = &et4000w32i_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &et4000w32p_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     /* PCI */
+#ifdef RDV2X_RESEARCH_CARD
+    { .device = &verite_v1000_device,                          .flags = VIDEO_FLAG_TYPE_SPECIAL   },
+    { .device = &verite_v2200_research_device,                  .flags = VIDEO_FLAG_TYPE_SPECIAL   },
+#endif
     { .device = &voodoo_banshee_pci_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_1000_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &voodoo_3_2000_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
@@ -196,6 +210,11 @@ video_cards[] = {
     { .device = &gd5440_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &gd5446_pci_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &gd5480_pci_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
+#ifdef RDV2X_RESEARCH_CARD
+    { .device = &verite_diamond_s220_device,                    .flags = VIDEO_FLAG_TYPE_SPECIAL   },
+    { .device = &verite_hercules_thriller3d_device,              .flags = VIDEO_FLAG_TYPE_SPECIAL   },
+#endif
+    { .device = &mga_impression_plus_pci_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &millennium_device,                             .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &millennium_ii_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mystique_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
@@ -439,6 +458,8 @@ video_update_framerates(void* priv)
 void
 video_reset_close(void)
 {
+    video_input_shutdown();
+
     for (int i = 1; i < MONITORS_NUM; i++)
         video_monitor_close(i);
 
@@ -603,6 +624,8 @@ video_post_reset(void)
 
     if (da2_standalone_enabled)
         da2_device_add();
+
+    video_input_sync_active();
 }
 
 void

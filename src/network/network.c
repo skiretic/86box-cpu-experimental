@@ -126,6 +126,7 @@ static const NETWORK_CARD net_cards[] = {
     { &ibm_ethernet_efe5_device   },
     { &ibm_ethernet_efd5_device   },
     { &ibm_ethernet_efd4_device   },
+    { &ibm_lana_device            },
     { &ethernext_mc_device        },
     { &wd8003ea_device            },
     { &wd8003eta_device           },
@@ -154,6 +155,8 @@ static const NETWORK_CARD net_cards[] = {
     { &via_vt6102_device          },
     { &via_vt6105_device          },
     { &via_vt6105m_device         },
+    /* C-BUS */
+    { &lgy98_device               },
     { NULL                        }
     // clang-format on
 };

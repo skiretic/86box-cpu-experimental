@@ -274,11 +274,16 @@ find_best_interrupt(pic_t *dev)
     for (uint8_t i = 0; i < 8; i++) {
         j = (i + dev->priority) & 7;
         b = 1 << j;
+        const int pending = (dev->state == STATE_NONE) && ((dev->irr & ~dev->imr) & b);
 
         if ((dev->isr & b) &&
-            !((dev->flags & PIC_IBM5140) && dev->special_mask_mode && (dev->imr & b)))
-            break;
-        else if ((dev->state == 0) && ((dev->irr & ~dev->imr) & b)) {
+            !((dev->flags & PIC_IBM5140) && dev->special_mask_mode && (dev->imr & b))) {
+            /* In Special Fully Nested Mode, the slave resolves its own
+               priorities and may signal the master again on the same input. */
+            if (!pending || !(dev->icw4 & 0x10) || !dev->slaves[j] || !pic_slave_on(dev, j))
+                break;
+        }
+        if (pending) {
 #ifdef USE_VFIO
             /* Resample a level that was already delivered before raising it again. */
             const int irq = j + ((dev == &pic2) ? 8 : 0);
@@ -619,10 +624,9 @@ pic_non_specific_find(pic_t *dev)
 static void
 pic_action(pic_t *dev, uint8_t irq, uint8_t eoi, uint8_t rotate)
 {
-    uint8_t b = (1 << irq);
-
     if (irq != 0xff) {
         if (eoi) {
+            const uint8_t b = (1 << irq);
             dev->isr &= ~b;
 #ifdef USE_VFIO
             /* Nothing samples an edge-triggered input's level, so let VFIO
@@ -1000,20 +1004,19 @@ pic_any_pending(void)
     return pic.int_pending || (!cascade && pic2.int_pending);
 }
 
-/* PC-98 exposes the master PIC on even ports 00h-06h and the slave PIC on
- * even ports 08h-1eh.  A0 of each 8259 is CPU A1; the remaining addresses are
- * aliases caused by the PC-98 low-I/O decode. */
+/* In the PC-98 low I/O window, CPU A4 must be clear for either 8259.
+ * A3 selects the slave, A1 selects the register and A2 gives a mirror. */
 static uint8_t
 pic_pc98_read(uint16_t addr, UNUSED(void *priv))
 {
-    pic_t *dev = (addr >= 0x0008) ? &pic2 : &pic;
+    pic_t *dev = (addr & 0x0008) ? &pic2 : &pic;
     return pic_read((addr >> 1) & 1, dev);
 }
 
 static void
 pic_pc98_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
 {
-    pic_t *dev = (addr >= 0x0008) ? &pic2 : &pic;
+    pic_t *dev = (addr & 0x0008) ? &pic2 : &pic;
     pic_write((addr >> 1) & 1, val, dev);
 }
 
@@ -1029,7 +1032,7 @@ pic_init_pc98(void)
     pic_reset_hard();
     shadow = 0;
 
-    for (uint16_t port = 0x0000; port <= 0x001e; port += 2)
+    for (uint16_t port = 0x0000; port <= 0x000e; port += 2)
         io_sethandler(port, 0x0001, pic_pc98_read, NULL, NULL,
                       pic_pc98_write, NULL, NULL, NULL);
 }

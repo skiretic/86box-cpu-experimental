@@ -29,7 +29,6 @@
 #include <math.h>
 #include <86box/86box.h>
 #include "cpu.h"
-#include "808x_marty_86box.h"
 #include <86box/io.h>
 #include <86box/timer.h>
 #include <86box/pit.h>
@@ -41,6 +40,7 @@
 #include <86box/vid_cga.h>
 #include <86box/vid_cga_comp.h>
 #include <86box/plat_unused.h>
+#include "xtce_86box.h"
 
 #define CGA_RGB       0
 #define CGA_COMPOSITE 1
@@ -210,26 +210,38 @@ cga_pravetz_in(UNUSED(uint16_t addr), void *priv)
     return (cga->fontbase >> 8);
 }
 
-void
-cga_waitstates(UNUSED(void *priv))
+/* The CPU gets VRAM on the boundaries of the CGA's free-running 16-hdot memory
+   cycle, so the wait follows from where the CGA is, not from the CPU's counter. */
+static int
+cga_slot_waitstates(cga_t *cga)
 {
-    /*
-     * NOCONA_CGA_WAIT_PHASE_808X_UPDATE_V1
-     *
-     * The Marty-derived CPU has already selected the physical CGA slot in T2
-     * and emitted the corresponding Tw clocks before invoking this callback.
-     * Charging the legacy countdown here would double the delay and, more
-     * importantly, would put VRAM/snow side effects back on the wrong edge.
-     */
+    uint64_t       remaining = timer_get_remaining_u64(&cga->timer);
+    const uint64_t hdot      = CGACONST / 8;
+    uint64_t       elapsed;
+
+    if (!cga->linepos)
+        elapsed = (remaining < cga->dispontime) ? (cga->dispontime - remaining) : 0;
+    else
+        elapsed = cga->dispontime + ((remaining < cga->dispofftime) ? (cga->dispofftime - remaining) : 0);
+
+    const unsigned pos   = (unsigned) ((cga->slot_phase + (elapsed / hdot)) & 0x0f);
+    const unsigned delta = (16 - pos) & 0x0f;
+
+    return 3 + (int) ((delta + 2) / 3);
+}
+
+void
+cga_waitstates(void *priv)
+{
     static const uint8_t legacy_waits[16] = {
         3, 4, 5, 6, 7, 8, 4, 5,
         6, 7, 8, 4, 5, 6, 7, 8
     };
 
-    if (m808x_86box_active())
-        return;
-
-    cycles -= legacy_waits[cycles & 0x0f];
+    if (xtce_active())
+        cycles -= cga_slot_waitstates((cga_t *) priv);
+    else
+        cycles -= legacy_waits[cycles & 0x0f];
 }
 
 void
@@ -581,6 +593,22 @@ cga_interpolate_lookup(color_t color1, color_t color2, int double_type)
     return ret;
 }
 
+static inline uint32_t
+cga_interpolate_pixel(uint32_t above, uint32_t below, int double_type)
+{
+    const color_t black = { .color = 0 };
+    color_t first = cga_interpolate_lookup((color_t) { .color = above }, black, double_type);
+    color_t second = cga_interpolate_lookup(black, (color_t) { .color = below }, double_type);
+
+    return cga_interpolate_lookup(first, second, double_type).color;
+}
+
+uint32_t
+cga_interpolate_linear_pixel(uint32_t above, uint32_t below)
+{
+    return cga_interpolate_pixel(above, below, DOUBLE_INTERPOLATE_LINEAR);
+}
+
 static void
 cga_interpolate(int x, int y, int w, int h, int double_type)
 {
@@ -588,31 +616,22 @@ cga_interpolate(int x, int y, int w, int h, int double_type)
         if (i & 1)  for (int j = x; j < (x + w); j++) {
             int prev = i - 1;
             int next = i + 1;
-            color_t prev_color, next_color;
-            color_t black;
-            color_t interim_1, interim_2;
-            color_t final;
+            uint32_t prev_color, next_color;
 
             if (i < 0)
                 continue;
 
-            black.color = 0x00000000;
-
             if ((prev >= 0) && (prev < (y + h)))
-                prev_color.color = buffer32->line[prev][j];
+                prev_color = buffer32->line[prev][j];
             else
-                prev_color.color = 0x00000000;
+                prev_color = 0;
 
             if ((next >= 0) && (next < (y + h)))
-                next_color.color = buffer32->line[next][j];
+                next_color = buffer32->line[next][j];
             else
-                next_color.color = 0x00000000;
+                next_color = 0;
 
-            interim_1 = cga_interpolate_lookup(prev_color, black, double_type);
-            interim_2 = cga_interpolate_lookup(black, next_color, double_type);
-            final     = cga_interpolate_lookup(interim_1, interim_2, double_type);
-
-            buffer32->line[i][j] = final.color;
+            buffer32->line[i][j] = cga_interpolate_pixel(prev_color, next_color, double_type);
         }
     }
 }
@@ -838,6 +857,7 @@ cga_poll(void *priv)
             cga->displine = 0;
     } else {
         timer_advance_u64(&cga->timer, cga->dispontime);
+        cga->slot_phase = (cga->slot_phase + ((cga->crtc[CGA_CRTC_HTOTAL] + 1) * ((cga->cgamode & CGA_MODE_FLAG_HIGHRES) ? 8 : 16))) & 0x0f;
 
         video_lightpen_hsync();
         cga->linepos = 0;

@@ -3,6 +3,12 @@
 
 #include <QWidget>
 
+#include <vector>
+
+extern "C" {
+#include <86box/tv_station.h>
+}
+
 #define VIDEOCARD_MAX 2
 
 namespace Ui {
@@ -10,6 +16,7 @@ class SettingsDisplay;
 }
 
 class SettingsCompleter;
+struct _device_;
 
 class SettingsDisplay : public QWidget {
     Q_OBJECT
@@ -36,6 +43,8 @@ private slots:
 
     void on_checkBoxVoodoo_stateChanged(int state);
     void on_pushButtonConfigureVoodoo_clicked();
+
+    void on_pushButtonConfigureCaptureCard_clicked();
     void on_checkBoxPowerVR_stateChanged(int state);
     void on_pushButtonConfigurePowerVR_clicked();
 
@@ -54,11 +63,14 @@ private slots:
 
     void on_pushButtonExportDefault_clicked();
 
+    void on_pushButtonTVStations_clicked();
+
 private:
     Ui::SettingsDisplay *ui;
 
     int                  gfxcard_cfg_changed[VIDEOCARD_MAX] = { 0, 0 };
     int                  voodoo_cfg_changed                 = 0;
+    int                  capture_card_cfg_changed           = 0;
     int                  powervr_cfg_changed                = 0;
     int                  ibm8514_cfg_changed                = 0;
     int                  xga_cfg_changed                    = 0;
@@ -72,7 +84,19 @@ private:
 
     QString previousEDIDPath;
 
+    void configureVideoDevice(const _device_ *device, int slot, int instance);
+    void updateVideoInputVisibility();
+    void updateCaptureCardConfigure();
+    int  selectedCaptureCard() const;
+    void updateVideoInputControls();
+    void updateVideoInputStatus();
+    void updateVideoInputRfChannels(int channel);
+    int  selectedVideoInputRfChannel() const;
+
     void updateDisplay();
+
+    std::vector<tv_station_t> tvStations;
+    bool                      tvStationsChanged() const;
 
     int cga_hue, cga_saturation, cga_sharpness, cga_brightness, cga_contrast;
 

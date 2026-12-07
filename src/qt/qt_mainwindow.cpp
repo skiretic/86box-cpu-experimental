@@ -28,9 +28,11 @@
 #include "qt_specifydimensions.h"
 #include "qt_soundgain.hpp"
 #include "qt_midilcd.hpp"
-#include "qt_models_common.hpp"
 #include "qt_preferences.hpp"
+#include "qt_models_common.hpp"
+#include "qt_pcidevicelist.hpp"
 #include "qt_mcadevicelist.hpp"
+#include "qt_eisadevicelist.hpp"
 #include "qt_memoryviewer.hpp"
 
 #include <QPointer>
@@ -52,6 +54,7 @@ extern "C" {
 #include <86box/ui.h>
 #include <86box/runctl.h>
 #include <86box/video.h>
+#include <86box/vid_video_input.h>
 #include <86box/mouse.h>
 #include <86box/machine.h>
 #include <86box/vid_ega.h>
@@ -96,6 +99,13 @@ extern bool cpu_thread_running;
 #include <QUrl>
 #include <QMenuBar>
 #include <QCheckBox>
+#ifdef RDV2X_DEBUG_MENU
+#    include <QDialogButtonBox>
+#    include <QDoubleSpinBox>
+#    include <QFormLayout>
+#    include <QSpinBox>
+#    include <86box/vid_rdv2x_debug.h>
+#endif
 #include <QActionGroup>
 #include <QOpenGLContext>
 #include <QScreen>
@@ -186,6 +196,7 @@ static BMessageFilter *filter;
 #include <86box/cpu_events.h>
 
 extern void     qt_mouse_capture(int);
+extern void     qt_update_tablet_cursor();
 extern "C" void qt_blit(int x, int y, int w, int h, int monitor_index);
 
 extern MainWindow *main_window;
@@ -214,6 +225,7 @@ processEventsOnlyWhenPausedOrModal()
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
+    , appliedVideoInputFfmpegPath(video_input_ffmpeg)
 {
     mm             = std::make_shared<MediaMenu>(this);
     MediaMenu::ptr = mm;
@@ -227,6 +239,102 @@ MainWindow::MainWindow(QWidget *parent)
     extern MainWindow *main_window;
     main_window = this;
     ui->setupUi(this);
+#ifdef RDV2X_DEBUG_MENU
+    auto *veriteDebugMenu = ui->menuTools->addMenu(tr("Vérité Debug"));
+    auto *veriteConfigure = veriteDebugMenu->addAction(tr("Dynarec Settings…"));
+    connect(veriteConfigure, &QAction::triggered, this, [this] {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Vérité Dynarec Settings"));
+        QFormLayout form(&dialog);
+        const unsigned options = rdv86_debug_get_options();
+        QCheckBox interpret(&dialog), chaining(&dialog), loops(&dialog), fold(&dialog);
+        interpret.setChecked(options & RDV86_DEBUG_INTERPRET);
+        chaining.setChecked(options & RDV86_DEBUG_CHAIN);
+        loops.setChecked(options & RDV86_DEBUG_LOOPS);
+        fold.setChecked(options & RDV86_DEBUG_FOLD);
+        QSpinBox blockLimit(&dialog);
+        blockLimit.setRange(2, RDV86_DEBUG_MAX_BLOCK);
+        blockLimit.setValue(static_cast<int>(options >> RDV86_DEBUG_SHIFT));
+        form.addRow(tr("Force interpreter"), &interpret);
+        form.addRow(tr("Direct block chaining"), &chaining);
+        form.addRow(tr("Compile self-loops"), &loops);
+        form.addRow(tr("Optimize intermediate code"), &fold);
+        form.addRow(tr("Maximum instructions per block"), &blockLimit);
+        QDialogButtonBox actions(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
+                                 QDialogButtonBox::RestoreDefaults, &dialog);
+        connect(&actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(&actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(actions.button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
+                &dialog, [&] {
+                    interpret.setChecked(false);
+                    chaining.setChecked(true);
+                    loops.setChecked(true);
+                    fold.setChecked(true);
+                    blockLimit.setValue(RDV86_DEBUG_MAX_BLOCK);
+                });
+        form.addRow(&actions);
+        if (dialog.exec() == QDialog::Accepted) {
+            unsigned updated = rdv86_debug_get_options() & RDV86_DEBUG_MULTIPASS_Z;
+            updated |= static_cast<unsigned>(blockLimit.value()) << RDV86_DEBUG_SHIFT;
+            if (interpret.isChecked()) updated |= RDV86_DEBUG_INTERPRET;
+            if (chaining.isChecked()) updated |= RDV86_DEBUG_CHAIN;
+            if (loops.isChecked()) updated |= RDV86_DEBUG_LOOPS;
+            if (fold.isChecked()) updated |= RDV86_DEBUG_FOLD;
+            rdv86_debug_set_options(updated);
+        }
+    });
+    auto *veriteDepth = veriteDebugMenu->addAction(tr("Allow one depth step in multipass blending"));
+    veriteDepth->setCheckable(true);
+    connect(veriteDebugMenu, &QMenu::aboutToShow, this, [veriteDepth] {
+        veriteDepth->setChecked((rdv86_debug_get_options() & RDV86_DEBUG_MULTIPASS_Z) != 0);
+    });
+    connect(veriteDepth, &QAction::triggered, this, [](bool enabled) {
+        unsigned options = rdv86_debug_get_options() & ~RDV86_DEBUG_MULTIPASS_Z;
+        if (enabled)
+            options |= RDV86_DEBUG_MULTIPASS_Z;
+        rdv86_debug_set_options(options);
+    });
+    auto *veriteClocks = veriteDebugMenu->addAction(tr("Clock Overrides…"));
+    connect(veriteClocks, &QAction::triggered, this, [this] {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Vérité Clock Overrides"));
+        QFormLayout form(&dialog);
+        const rdv86_debug_clocks clocks = rdv86_debug_get_clocks();
+        QDoubleSpinBox system(&dialog), memory(&dialog), pixel(&dialog);
+        const auto configureClock = [](QDoubleSpinBox &input, unsigned khz) {
+            input.setDecimals(1);
+            input.setRange(0.0, RDV86_CLOCK_MAX_KHZ / 1000.0);
+            input.setSingleStep(RDV86_CLOCK_MIN_KHZ / 1000.0);
+            input.setSuffix(tr(" MHz"));
+            input.setSpecialValueText(tr("Guest PLL"));
+            input.setValue(khz / 1000.0);
+        };
+        configureClock(system, clocks.system_khz);
+        configureClock(memory, clocks.memory_khz);
+        configureClock(pixel, clocks.pixel_khz);
+        form.addRow(tr("RISC clock (SClk)"), &system);
+        form.addRow(tr("Memory clock (MClk)"), &memory);
+        form.addRow(tr("Native pixel clock (PClk)"), &pixel);
+        QDialogButtonBox actions(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
+                                 QDialogButtonBox::RestoreDefaults, &dialog);
+        connect(&actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(&actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(actions.button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
+                &dialog, [&] {
+                    system.setValue(0.0);
+                    memory.setValue(0.0);
+                    pixel.setValue(0.0);
+                });
+        form.addRow(&actions);
+        if (dialog.exec() == QDialog::Accepted) {
+            rdv86_debug_set_clocks({static_cast<unsigned>(qRound(system.value() * 1000.0)),
+                                    static_cast<unsigned>(qRound(memory.value() * 1000.0)),
+                                    static_cast<unsigned>(qRound(pixel.value() * 1000.0))});
+        }
+    });
+    auto *veriteProfile = veriteDebugMenu->addAction(tr("Log Dynarec Statistics"));
+    connect(veriteProfile, &QAction::triggered, this, &rdv86_debug_request_profile);
+#endif
     updateMenuKeyboardState();
     status->setSoundMenu(ui->menuSound);
     midiOutGroup = new QActionGroup(this);
@@ -251,9 +359,9 @@ MainWindow::MainWindow(QWidget *parent)
     };
     for (const auto &[action, cmd] : midiCommands) {
         connect(action, &QAction::triggered, this, [cmd = cmd] {
-            runctl_pause_wait(RUN_PAUSE_SYNC);
+            runctl_sync_pause();
             midi_out_send_command(cmd);
-            runctl_resume(RUN_PAUSE_SYNC);
+            runctl_sync_resume();
         });
     }
     connect(ui->actionMIDI_restart_device, &QAction::triggered, this, [this] {
@@ -388,7 +496,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(this, &MainWindow::hardResetCompleted, this, [this]() {
         refreshDisplayRatioActions();
+        ui->actionPCI_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI));
         ui->actionMCA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_MCA));
+        ui->actionEISA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_EISA));
         ui_update_force_interpreter();
         updateMouseStrings();
         num_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
@@ -416,9 +526,7 @@ MainWindow::MainWindow(QWidget *parent)
 
         ui->menuInput_device->menuAction()->setVisible(tablet_type);
 
-        if (mouse_input_mode >= 1 && QApplication::overrideCursor())
-            while (QApplication::overrideCursor())
-                QApplication::restoreOverrideCursor();
+        qt_update_tablet_cursor();
         ui->menuTablet_tool->menuAction()->setVisible(tablet_type && (strstr(tablet_get_internal_name(tablet_type), "wacom") != NULL));
 
         bool enable_comp_option = false;
@@ -832,14 +940,13 @@ MainWindow::MainWindow(QWidget *parent)
     actGroup->setExclusive(true);
 
     connect(actGroup, &QActionGroup::triggered, this, [this](QAction *action) {
-        while (QApplication::overrideCursor())
-            QApplication::restoreOverrideCursor();
         if (action == ui->actionMouse)
             mouse_input_mode = 0;
         if (action == ui->actionTablet)
             mouse_input_mode = 1;
         if (action == ui->actionTablet_Crosshair)
             mouse_input_mode = 2;
+        qt_update_tablet_cursor();
     });
 
     auto orig_mouse_input_mode_initial = mouse_input_mode_initial;
@@ -1218,6 +1325,8 @@ MainWindow::updateMouseStrings()
         mouseStringCaptured = tr("Press %1 to release mouse").arg(seq);
 
     mouseStringUncaptured = tr("Click to capture mouse");
+    inputStringCaptured   = tr("Press %1 to release input").arg(seq);
+    inputStringUncaptured = tr("Click to capture input");
 }
 
 void
@@ -1456,7 +1565,7 @@ MainWindow::setVmmSupervised(bool supervised)
 void
 MainWindow::on_actionSettings_triggered()
 {
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    runctl_sync_pause();
     Settings settings(this);
     settings.setModal(true);
     settings.setWindowModality(Qt::WindowModal);
@@ -1485,7 +1594,7 @@ MainWindow::on_actionSettings_triggered()
         case QDialog::Rejected:
             break;
     }
-    runctl_resume(RUN_PAUSE_SYNC);
+    runctl_sync_resume();
 }
 
 void
@@ -1941,7 +2050,9 @@ MainWindow::refreshMediaMenu()
     status->setDynarecMenu(dynarecMenu);
     status->setPcCardMenu(pcCardMenu);
     status->refresh(ui->statusbar);
+    ui->actionPCI_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI));
     ui->actionMCA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_MCA));
+    ui->actionEISA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_EISA));
     updatePowerOffAction();
     ui_update_force_interpreter();
 
@@ -2718,7 +2829,7 @@ MainWindow::refreshMidiOutMenu()
     /* The emulation sends to an open System MIDI port from its own thread,
        through the RtMidi object that also lists the host's ports. */
     if (systemMidi)
-        runctl_pause_wait(RUN_PAUSE_SYNC);
+        runctl_sync_pause();
 
     for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
                                             midi_out_device_available, 0)) {
@@ -2752,7 +2863,7 @@ MainWindow::refreshMidiOutMenu()
     }
 
     if (systemMidi)
-        runctl_resume(RUN_PAUSE_SYNC);
+        runctl_sync_resume();
 
     /* As in the settings, a configured device that can't be used, for
        example with its plugin missing, shows as None. */
@@ -2776,14 +2887,14 @@ MainWindow::switchMidiOut(int device, int port)
     if (port >= 0)
         changed |= (port != config_get_int(SYSTEM_MIDI_NAME, "midi", 0));
 
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    runctl_sync_pause();
     midi_output_device_current = device;
     if (port >= 0)
         config_set_int(SYSTEM_MIDI_NAME, "midi", port);
     midi_config_changed();
     if (changed)
         config_save();
-    runctl_resume(RUN_PAUSE_SYNC);
+    runctl_sync_resume();
 
     if (changed)
         emitVmmSignal();
@@ -2866,6 +2977,13 @@ MainWindow::on_actionPreferences_triggered()
 void
 MainWindow::applyGlobalPreferences()
 {
+    const QByteArray ffmpegPath(video_input_ffmpeg);
+    if (appliedVideoInputFfmpegPath != ffmpegPath) {
+        appliedVideoInputFfmpegPath = ffmpegPath;
+        if (cpu_thread_running && (video_input_mode == VIDEO_INPUT_FILE || video_input_mode == VIDEO_INPUT_STREAM))
+            runctl_call_wait([](void *) { video_input_apply(); }, nullptr);
+    }
+
     const auto size = centralWidget()->size();
 #ifdef HAS_COLOR_SCHEME_HINT
     util::applyColorScheme();
@@ -3003,9 +3121,23 @@ MainWindow::on_actionRenderer_options_triggered()
 }
 
 void
+MainWindow::on_actionPCI_devices_triggered()
+{
+    if (const auto dlg = new PCIDeviceList(this))
+        dlg->exec();
+}
+
+void
 MainWindow::on_actionMCA_devices_triggered()
 {
     if (const auto dlg = new MCADeviceList(this))
+        dlg->exec();
+}
+
+void
+MainWindow::on_actionEISA_devices_triggered()
+{
+    if (const auto dlg = new EISADeviceList(this))
         dlg->exec();
 }
 

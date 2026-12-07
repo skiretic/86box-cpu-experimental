@@ -78,6 +78,10 @@
 #include <86box/lpt.h>
 #include <86box/serial.h>
 #include <86box/keyboard.h>
+#include <86box/vid_video_input.h>
+#include <86box/fm_radio.h>
+#include <86box/tv_station.h>
+#include <86box/vid_capture.h>
 #include <86box/mouse.h>
 #include <86box/gameport.h>
 #include <86box/fdd.h>
@@ -1999,6 +2003,11 @@ pc_reset_hard_init(void)
     /* Initialize the actual machine and its basic modules. */
     machine_init();
 
+    if (machine_has_bus(machine, MACHINE_BUS_PCI) && capture_card_type != CAPTURE_CARD_NONE) {
+        capture_card_reset();
+        video_input_sync_active();
+    }
+
     /* Reset some basic devices. */
     shadowbios = 0;
 
@@ -2210,6 +2219,10 @@ pc_close(UNUSED(thread_t *ptr))
         dumpregs(0);
 #endif
 
+    video_input_shutdown();
+    tv_station_close();
+    fm_radio_close();
+
     video_close();
 
     sound_close();
@@ -2273,6 +2286,9 @@ pc_run(void)
     else
         debugger_cpu_exec(pc_block_cycles(&pc_block, cpu_s->rspeed, force_10ms ? 100 : 1000));
     runctl_thread_quantum_done(force_10ms ? 10000 : 1000);
+    /* Start or stop the emulated keyboard's repeat for keys the UI thread
+       pressed or released during the block. */
+    keyboard_repeat_poll();
 #ifdef USE_GDBSTUB /* avoid a KBC FIFO overflow when CPU emulation is stalled */
     if (gdbstub_step == GDBSTUB_EXEC) {
 #endif

@@ -19,6 +19,7 @@ add_library(snd OBJECT
     sound.c
     snd_backend.c
     snd_source.c
+    fm_radio.c
     snd_opl.c
     snd_opl2_nuked.c
     snd_opl3_nuked.c
@@ -68,6 +69,8 @@ add_library(snd OBJECT
     snd_mpu401.c
     snd_pas16.c
     snd_jazz16.c
+    snd_smwave.c
+    mcs51/mcs51.c
     snd_saaym.c
     snd_sn76489.c
     snd_sscape.c
@@ -84,6 +87,7 @@ add_library(snd OBJECT
     snd_ymz263b.c
     snd_optimc.c
     snd_opl_esfm.c
+    snd_worker.c
     snd_pc98_opn.cpp
     snd_pc98_26k.c
     snd_pc98_86.c
@@ -107,6 +111,7 @@ set_source_files_properties(
     musashi/softfloat/softfloat.c
     PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>"
 )
+
 
 # Sound backends: every backend that is available on the platform is built,
 # and the one to use is selected in the Preferences dialog.

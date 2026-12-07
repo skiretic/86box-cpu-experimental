@@ -60,6 +60,7 @@ typedef struct svga_t {
     uint8_t fast;
     uint8_t chain4;
     uint8_t chain2_write;
+    uint8_t chain2_page_select;
     uint8_t chain2_read;
     uint8_t ext_overscan;
     uint8_t bus_size;
@@ -443,6 +444,7 @@ void    svga_out(uint16_t addr, uint8_t val, void *priv);
 uint8_t svga_in(uint16_t addr, void *priv);
 
 svga_t *svga_get_pri(void);
+int     svga_text_mode(uint32_t *base);
 void    svga_set_override(svga_t *svga, int val);
 
 void svga_set_ramdac_type(svga_t *svga, int type);
@@ -497,6 +499,11 @@ extern uint8_t bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga
 extern void    bt48x_set_port_select(void *priv, int selected, svga_t *svga);
 extern void    bt48x_recalctimings(void *priv, svga_t *svga);
 extern void    bt48x_hwcursor_draw(svga_t *svga, int displine);
+extern int     bt48x_clock_doubled(const void *priv);
+extern int     bt48x_interlaced(const void *priv);
+extern int     bt48x_clut_bypass(const void *priv);
+extern int     bt48x_clut_contiguous(const void *priv);
+extern int     bt48x_rgb565(const void *priv);
 
 extern void    ibm_rgb528_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga);
 extern uint8_t ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);

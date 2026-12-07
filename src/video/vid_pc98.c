@@ -23,6 +23,8 @@
 #include <86box/pc98_rom.h>
 #include <86box/pc98_bios_patch.h>
 #include <86box/timer.h>
+#include <86box/nvr.h>
+#include <86box/vid_cga.h>
 #include <86box/vid_pc98.h>
 #include <86box/video.h>
 #include <86box/ui.h>
@@ -53,6 +55,9 @@ typedef struct pc98_plane_map_t {
 
 struct pc98_86box_t {
     pc98_video_t     core;
+    uint32_t       (*linear_graphics)[640];
+    /* Even entries mark cached graphics. Odd entries mark rows to interpolate. */
+    uint8_t          linear_rows[400];
     pc_timer_t       scan_timer;
     uint32_t         frame_no;
     uint16_t         raster_line;
@@ -65,8 +70,11 @@ struct pc98_86box_t {
     uint64_t         vram_page_deadline;
     uint8_t          vram_write_read;
     uint8_t          in_vsync;
+    uint8_t          in_vblank;
     uint8_t          vrtc_armed;
     uint8_t          continuous_vrtc;
+    uint16_t         odd_line_level; /* 0..256 scale for hidden 200-line rasters */
+    uint8_t          override_cpu_type;
     uint8_t          raster_phase;
     uint8_t          need_resize;
 #if PC98_LOG_ENABLED
@@ -416,6 +424,12 @@ ipl_bank_out(uint16_t port, uint8_t val, void *priv)
     (void) port;
     if (((val & 0xf0u) == 0x00u || (val & 0xf0u) == 0x10u) && ((val & 0xedu) == 0x00u)) {
         uint8_t bank = (val >> 1) & 1u;
+        /* The VX ITF reports a 286 even with a CPU upgrade. Update only the
+         * BDA CPU bits after ITF initialization, before the main BIOS boots. */
+        if (d->override_cpu_type && bank && !d->ipl_bank) {
+            uint8_t cpu_type = is386 ? 0x03u : 0x01u;
+            mem_writeb_phys(0x480u, (mem_readb_phys(0x480u) & ~0x03u) | cpu_type);
+        }
 #if PC98_LOG_ENABLED
         if (bank != d->ipl_bank)
             pclog("[PC98] IPL bank %u -> %u (43D=%02X)\n", d->ipl_bank, bank, val);
@@ -564,14 +578,16 @@ pc98_attribute_blink_off(const pc98_86box_t *d, const upd7220_t *g)
     return phase >= 6u * br;
 }
 
-static void pc98_render_graphics_text_area(pc98_86box_t              *d,
-                                           const upd7220_t           *g,
-                                           const upd7220_partition_t *area,
-                                           unsigned                   back_y,
-                                           unsigned                   zoom,
-                                           unsigned                   lines,
-                                           unsigned                   first,
-                                           unsigned                   last);
+/* Cosmetic option, like NP2's skipline revision: draw the rasters hidden by
+ * the 200-line flip-flop at reduced brightness instead of leaving them black. */
+static inline uint32_t
+pc98_scale_rgb(uint32_t rgb, unsigned level)
+{
+    const uint32_t rb = (((rgb & 0x00ff00ffu) * level) >> 8) & 0x00ff00ffu;
+    const uint32_t g  = (((rgb & 0x0000ff00u) * level) >> 8) & 0x0000ff00u;
+
+    return (rgb & 0xff000000u) | rb | g;
+}
 
 static void
 pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
@@ -584,6 +600,8 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
     const unsigned   display_mode = g->mode & 0x22u;
     const int        mixed_mode   = (display_mode == 0x00u);
     const int        bitmap_mode  = (display_mode == 0x02u);
+    const int        hide_odd     = v->video_ff[4] && lr > 1u;
+    const bool       interpolate  = d->linear_graphics && lr == 2u && !(g->mode & 0x08u) && zoom == 1u;
     const unsigned   active_lines = g->al ? ((unsigned) g->al << interlace) : 400u;
     unsigned         back_y       = 0;
 
@@ -610,11 +628,9 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
             if (interlace)
                 lines <<= 1;
         } else {
-            /* In mixed mode, non-bitmap partitions are text from this GDC.
-             * Their zero LEN field is empty (the 1024-line rule is bitmap-only). */
+            /* The graphics GDC is not connected to TVRAM or the character
+             * generator. Non-bitmap areas produce no text on this board. */
             lines = area.len ? ((area.len + lr - 1u) / lr) * lr : 0u;
-            pc98_render_graphics_text_area(d, g, &area, back_y, zoom, lines,
-                                           first, last);
             back_y += lines * zoom;
             continue;
         }
@@ -640,6 +656,16 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                 const unsigned dst_y = back_y + y * zoom + z;
                 if (dst_y < first || dst_y >= last || dst_y >= 400u || dst_y >= active_lines)
                     continue;
+                /* The PC-98 200-line flip-flop blanks odd graphics rasters;
+                   the odd-raster brightness option dims them.
+                   The text layer is rendered independently. */
+                const int dim = hide_odd && (dst_y & 1u);
+                if (interpolate && (dst_y & 1u) && (dim || (!mixed_mode && (y & 1u)))) {
+                    d->linear_rows[dst_y] = 1;
+                    continue;
+                }
+                if (dim && !d->odd_line_level)
+                    continue;
 
                 for (unsigned w = 0; w < width_words; w++) {
                     const uint32_t wa = (line_addr + (area.wd + 1u) * (w % display_pitch)) & 0x3fffu;
@@ -654,8 +680,15 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                         unsigned pen = ((pb >> bit) & 1u) | (((pr >> bit) & 1u) << 1) | (((pg >> bit) & 1u) << 2);
                         if (v->ex_video_ff[0])
                             pen |= ((pi >> bit) & 1u) << 3;
-                        buffer32->line[dst_y][x] = pc98_graphics_rgb(v, pen);
+                        uint32_t rgb = pc98_graphics_rgb(v, pen);
+                        if (dim)
+                            rgb = pc98_scale_rgb(rgb, d->odd_line_level);
+                        buffer32->line[dst_y][x] = rgb;
                     }
+                }
+                if (interpolate && !(dst_y & 1u)) {
+                    memcpy(d->linear_graphics[dst_y / 2u], buffer32->line[dst_y], sizeof(*d->linear_graphics));
+                    d->linear_rows[dst_y] = 1;
                 }
             }
         }
@@ -774,65 +807,6 @@ pc98_render_text_scanline(pc98_86box_t *d, const upd7220_t *g,
 }
 
 static void
-pc98_render_graphics_text_area(pc98_86box_t              *d,
-                               const upd7220_t           *g,
-                               const upd7220_partition_t *area,
-                               unsigned                   back_y,
-                               unsigned                   zoom,
-                               unsigned                   lines,
-                               unsigned                   first,
-                               unsigned                   last)
-{
-    pc98_video_t *v = &d->core;
-    unsigned      pitch, lr, widthmul, char_size;
-    const int     cursor_on = pc98_cursor_phase(d, g);
-    const int     blink_off = pc98_attribute_blink_off(d, g);
-
-    if (!g->de || !v->font_rom || !lines)
-        return;
-
-    pitch = g->pitch ? g->pitch : 80u;
-    if (pitch > 80u)
-        pitch = 80u;
-    lr = g->lr ? g->lr : 1u;
-    if (lr > 32u)
-        lr = 32u;
-    widthmul  = v->video_ff[2] ? 2u : 1u;
-    char_size = v->video_ff[3] ? 16u : 8u;
-    if (!v->video_ff[3] && lr >= 16u)
-        char_size = 16u;
-
-    const unsigned scroll       = v->txt_scroll[3] & 0x0fu;
-    const unsigned scroll_start = (32u - v->txt_scroll[4]) & 0x1fu;
-    unsigned       scroll_rows  = (unsigned) v->txt_scroll[5] + 1u;
-    if (scroll_rows > 32u)
-        scroll_rows = 32u;
-
-    unsigned start = first > back_y ? (first - back_y) / zoom / lr : 0u;
-    for (unsigned row = start; row * lr < area->len && back_y + row * lr * zoom < last; row++) {
-        const unsigned display_row = (back_y / lr) + row;
-        const int      in_scroll   = scroll && display_row >= scroll_start && display_row - scroll_start < scroll_rows;
-
-        for (unsigned sy = 0; sy < lr; sy++) {
-            const unsigned source_offset = in_scroll ? sy + scroll : sy;
-            const unsigned source_row    = row + source_offset / lr;
-            const unsigned source_sy     = source_offset % lr;
-            const uint32_t source_base   = (area->sad + source_row * pitch) & 0x0fffu;
-
-            for (unsigned z = 0; z < zoom; z++) {
-                const unsigned y = back_y + (row * lr + sy) * zoom + z;
-                if (y < first || y >= last || y >= 400u)
-                    continue;
-
-                pc98_render_text_scanline(d, g, source_base, pitch, widthmul,
-                                          lr, char_size, source_sy, y,
-                                          cursor_on, blink_off);
-            }
-        }
-    }
-}
-
-static void
 pc98_render_text(pc98_86box_t *d, const upd7220_t *g,
                  unsigned first, unsigned last)
 {
@@ -893,16 +867,35 @@ pc98_render_lines(pc98_86box_t *d, unsigned first, unsigned last)
         return;
     if (last > 400u)
         last = 400u;
-    for (unsigned y = first; y < last; y++)
+    for (unsigned y = first; y < last; y++) {
         memset(buffer32->line[y], 0, 640u * sizeof(uint32_t));
+        d->linear_rows[y] = 0;
+    }
 
     if (d->core.video_ff[7]) {
-        const unsigned graph_mode = d->core.graph_gdc.mode & 0x22u;
-        if (graph_mode == 0x20u)
-            pc98_render_text(d, &d->core.graph_gdc, first, last);
-        else
-            pc98_render_graphics(d, first, last);
+        pc98_render_graphics(d, first, last);
         pc98_render_text(d, &d->core.text_gdc, first, last);
+    }
+}
+
+static void
+pc98_interpolate_rasters(pc98_86box_t *d)
+{
+    static const uint32_t black[640] = { 0 };
+
+    for (unsigned y = 1; y < 400u; y += 2u) {
+        if (!d->linear_rows[y])
+            continue;
+
+        const uint32_t *above = d->linear_rows[y - 1u] ? d->linear_graphics[y / 2u] : black;
+        const uint32_t *below = y + 1u < 400u && d->linear_rows[y + 1u] ? d->linear_graphics[y / 2u + 1u] : black;
+        uint32_t *dst = buffer32->line[y];
+
+        /* Text uses opaque pixels, including black. Only fill the graphics gaps. */
+        for (unsigned x = 0; x < 640u; x++) {
+            if (!dst[x])
+                dst[x] = cga_interpolate_linear_pixel(above[x], below[x]) | 0xff000000u;
+        }
     }
 }
 
@@ -1071,11 +1064,18 @@ pc98_speed_changed(void *priv)
 }
 
 static void
+pc98_set_retrace(pc98_86box_t *d, int hblank)
+{
+    upd7220_set_retrace(&d->core.text_gdc, hblank, d->in_vsync, d->in_vblank);
+    upd7220_set_retrace(&d->core.graph_gdc, hblank, d->in_vsync, d->in_vblank);
+}
+
+static void
 pc98_begin_vsync(pc98_86box_t *d)
 {
-    d->in_vsync = 1;
-    upd7220_set_retrace(&d->core.text_gdc, 0, 1);
-    upd7220_set_retrace(&d->core.graph_gdc, 0, 1);
+    d->in_vsync  = 1;
+    d->in_vblank = 1;
+    pc98_set_retrace(d, 0);
     /* In one-shot mode, CRTV fires once after power-on and once per reset write at 64h. */
     if (d->vrtc_armed || d->continuous_vrtc) {
         d->vrtc_armed = 0;
@@ -1091,6 +1091,107 @@ pc9801_video_vrtc_reset(void *priv)
         return;
     picintc(1u << 2);
     d->vrtc_armed = 1;
+}
+
+/* JIS X 0208 row/cell to Shift JIS. */
+static void
+pc98_jis_to_sjis(uint8_t j1, uint8_t j2, uint8_t *s1, uint8_t *s2)
+{
+    *s1 = (uint8_t) (((j1 + 1u) >> 1) + ((j1 <= 0x5eu) ? 0x70u : 0xb0u));
+    if (j1 & 1u)
+        *s2 = (uint8_t) (j2 + ((j2 >= 0x60u) ? 0x20u : 0x1fu));
+    else
+        *s2 = (uint8_t) (j2 + 0x7eu);
+}
+
+/* The text screen as the CPU wrote it, for the automation socket: one byte
+ * per cell, row by row, as Shift JIS (a full-width character gives its lead
+ * byte in its left cell and its trail byte in the right one), and each cell's
+ * attribute. Cells that have no Shift JIS form (half-width kanji rows, gaiji)
+ * read as '?'. Reads the text RAM directly, so it has none of the side
+ * effects of a CPU access (GDC bus arbitration). Returns 0 if no PC-98
+ * display is active. */
+int
+pc98_video_text_screen(uint8_t *chars, uint8_t *attrs, int max_cols, int max_rows,
+                       int *cols, int *rows, int *cur_row, int *cur_col)
+{
+    const pc98_86box_t *d = pc98_active;
+    const pc98_video_t *v;
+    const upd7220_t    *g;
+    unsigned            pitch, lr, widthmul, nrows, back_y = 0, part = 0;
+    upd7220_partition_t area;
+
+    if (!d)
+        return 0;
+    v = &d->core;
+    g = &v->text_gdc;
+
+    pitch = g->pitch ? g->pitch : 80u;
+    if (pitch > 80u)
+        pitch = 80u;
+    lr = g->lr ? g->lr : 16u;
+    if (lr > 32u)
+        lr = 32u;
+    widthmul = v->video_ff[2] ? 2u : 1u;
+    nrows    = 400u / lr;
+    if (pitch > (unsigned) max_cols)
+        pitch = (unsigned) max_cols;
+    if (nrows > (unsigned) max_rows)
+        nrows = (unsigned) max_rows;
+
+    *cols    = (int) pitch;
+    *rows    = (int) nrows;
+    *cur_row = -1;
+    *cur_col = -1;
+
+    upd7220_get_text_partition(g, 0, &area);
+    for (unsigned r = 0; r < nrows; r++) {
+        const unsigned y = r * lr;
+        uint32_t       base;
+        uint8_t       *c = chars + (r * max_cols);
+        uint8_t       *a = attrs + (r * max_cols);
+
+        /* The display area (scroll partition) this row starts in. */
+        while ((y >= back_y + area.len) && (part < 3u)) {
+            back_y += area.len;
+            upd7220_get_text_partition(g, ++part, &area);
+        }
+        base = (area.sad + (((back_y % lr) + (y - back_y)) / lr) * pitch) & 0x0fffu;
+
+        for (unsigned col = 0; col < pitch;) {
+            const uint32_t ta = (base + col * widthmul) & 0x0fffu;
+            const uint16_t tw = v->tvram[ta];
+            const uint8_t  lo = (uint8_t) tw;
+            const uint8_t  hi = (uint8_t) (tw >> 8);
+
+            if (((g->ead & 0x0fffu) == ta) && (*cur_row < 0)) {
+                *cur_row = (int) r;
+                *cur_col = (int) col;
+            }
+            a[col] = (uint8_t) v->tvram[ta | 0x1000u];
+            if (!hi) {
+                c[col++] = lo;
+                continue;
+            }
+
+            {
+                const uint8_t  j1   = (uint8_t) ((lo & 0x7fu) + 0x20u);
+                const uint8_t  j2   = hi & 0x7fu;
+                const uint16_t code = (uint16_t) (((uint16_t) (lo & 0x7fu) << 8) | j2);
+
+                if (((code & 0x7c00u) == 0x0800u) || ((code & 0x7e00u) == 0x5600u) ||
+                    (j1 < 0x21u) || (j1 > 0x7eu) || (j2 < 0x21u) || (j2 > 0x7eu) || ((col + 1u) >= pitch)) {
+                    /* Half-width rows, gaiji, or not a valid code. */
+                    c[col++] = '?';
+                    continue;
+                }
+                pc98_jis_to_sjis(j1, j2, &c[col], &c[col + 1u]);
+                a[col + 1u] = (uint8_t) v->tvram[((ta + 1u) & 0x0fffu) | 0x1000u];
+                col += 2u;
+            }
+        }
+    }
+    return 1;
 }
 
 static void
@@ -1154,6 +1255,7 @@ static void
 pc98_arm_raster(pc98_86box_t *d, unsigned first_vsync_us)
 {
     d->in_vsync    = 0;
+    d->in_vblank   = 1;
     d->raster_line = 0;
     memset(d->gdc_clock_remainder, 0, sizeof(d->gdc_clock_remainder));
     for (unsigned i = 0; i < 2; i++)
@@ -1167,8 +1269,7 @@ pc98_arm_raster(pc98_86box_t *d, unsigned first_vsync_us)
     upd7220_enable_bus_timing(&d->core.graph_gdc, 1);
     upd7220_set_bus_position(&d->core.text_gdc, 0, 0);
     upd7220_set_bus_position(&d->core.graph_gdc, 0, 0);
-    upd7220_set_retrace(&d->core.text_gdc, 0, 0);
-    upd7220_set_retrace(&d->core.graph_gdc, 0, 0);
+    pc98_set_retrace(d, 0);
     timer_set_delay_u64(&d->scan_timer, TIMER_USEC * (uint64_t) first_vsync_us);
 }
 
@@ -1200,11 +1301,9 @@ pc98_scan_tick(void *priv)
     }
 
     if (d->raster_phase == 1) {
-        /* HBLANK is status bit 6 on both GDCs. Games use this short pulse to
-         * pace raster effects and line-at-a-time animation. */
+        /* Games use HBLANK to pace raster effects and line-at-a-time animation. */
         d->raster_phase = 2;
-        upd7220_set_retrace(&d->core.text_gdc, 1, d->in_vsync);
-        upd7220_set_retrace(&d->core.graph_gdc, 1, d->in_vsync);
+        pc98_set_retrace(d, 1);
         timer_advance_u64(&d->scan_timer, pc98_raster_phase_delay(d, 2));
         return;
     }
@@ -1219,8 +1318,6 @@ pc98_scan_tick(void *priv)
     /* End HBLANK and advance one scanline. Command/memory execution has its
      * own clock and no longer advances in coarse raster-sized batches. */
     d->raster_phase = 1;
-    upd7220_set_retrace(&d->core.text_gdc, 0, d->in_vsync);
-    upd7220_set_retrace(&d->core.graph_gdc, 0, d->in_vsync);
 
     uint16_t total_lines;
     uint16_t active_start;
@@ -1228,17 +1325,17 @@ pc98_scan_tick(void *priv)
     uint16_t vsync_start;
     pc98_raster_limits(d, &total_lines, &active_start, &active_end, &vsync_start);
 
-    if (++d->raster_line >= total_lines) {
+    d->raster_line++;
+    if (d->raster_line >= total_lines) {
         d->raster_line = 0;
         d->in_vsync    = 0;
-        upd7220_set_retrace(&d->core.text_gdc, 0, 0);
-        upd7220_set_retrace(&d->core.graph_gdc, 0, 0);
-    } else {
-        if (d->raster_line == active_end)
-            pc98_present_frame(d);
-        if (d->raster_line == vsync_start)
-            pc98_begin_vsync(d);
     }
+    d->in_vblank = d->raster_line < active_start || d->raster_line >= active_end;
+    pc98_set_retrace(d, 0);
+    if (d->raster_line == active_end)
+        pc98_present_frame(d);
+    if (d->raster_line == vsync_start)
+        pc98_begin_vsync(d);
 
     /* Sample display memory as the beam enters each active line. Writes to
      * an already scanned row must not redraw that row at frame end. */
@@ -1247,6 +1344,7 @@ pc98_scan_tick(void *priv)
         unsigned y         = (d->raster_line - active_start) << interlace;
         if (!y) {
             video_wait_for_buffer();
+            memset(d->linear_rows, 0, sizeof(d->linear_rows));
             unsigned height = (active_end - active_start) << interlace;
             for (unsigned row = height; row < 400u; row++)
                 memset(buffer32->line[row], 0, 640u * sizeof(uint32_t));
@@ -1285,6 +1383,8 @@ pc98_present_frame(pc98_86box_t *d)
         video_force_resize_set(0);
         d->need_resize = 0;
     }
+    if (d->linear_graphics)
+        pc98_interpolate_rasters(d);
     video_blit_memtoscreen(0, 0, 640, 400);
     frames++;
     video_res_x = 640;
@@ -1319,6 +1419,32 @@ pc98_bx4_available(void)
     return pc9801_video_firmware_available_for_model(PC98_MODEL_BX4);
 }
 
+#define PC98_MEMSW_FILE "pc98_memsw.nvr"
+
+static void
+pc98_memsw_load(pc98_86box_t *d)
+{
+    FILE   *fp = nvr_fopen(PC98_MEMSW_FILE, "rb");
+    uint8_t buf[sizeof(d->core.memsw)];
+
+    if (!fp)
+        return;
+    if (fread(buf, 1, sizeof(buf), fp) == sizeof(buf))
+        memcpy(d->core.memsw, buf, sizeof(buf));
+    fclose(fp);
+}
+
+static void
+pc98_memsw_save(pc98_86box_t *d)
+{
+    FILE *fp = nvr_fopen(PC98_MEMSW_FILE, "wb");
+
+    if (!fp)
+        return;
+    fwrite(d->core.memsw, 1, sizeof(d->core.memsw), fp);
+    fclose(fp);
+}
+
 static void *
 pc98_init(const device_t *info)
 {
@@ -1327,6 +1453,7 @@ pc98_init(const device_t *info)
         return NULL;
 
     pc98_video_init(&d->core);
+    pc98_memsw_load(d);
 
     if (!load_font_from_rom_path(&d->core)) {
         pc98_video_destroy(&d->core);
@@ -1336,6 +1463,8 @@ pc98_init(const device_t *info)
 
     d->model = (pc98_model_t) info->local;
     d->continuous_vrtc = (d->model == PC98_MODEL_VX) && machine_get_config_int("continuous_vrtc");
+    d->override_cpu_type = (d->model == PC98_MODEL_VX) && machine_get_config_int("override_cpu_type");
+    d->odd_line_level    = (uint16_t) ((machine_get_config_int("odd_line_brightness") * 256) / 100);
     d->ipl   = pc98_ipl_load_for_model(d->model);
     if (d->ipl && d->model == PC98_MODEL_BX4) {
         d->firmware_banks = pc98_bx4_banks_load();
@@ -1357,6 +1486,17 @@ pc98_init(const device_t *info)
         pc98_video_destroy(&d->core);
         free(d);
         return NULL;
+    }
+    if (device_get_config_int("linear_line_doubling")) {
+        d->linear_graphics = malloc(200u * sizeof(*d->linear_graphics));
+        if (!d->linear_graphics) {
+            free(d->ipl);
+            free(d->firmware_banks);
+            pc98_video_destroy(&d->core);
+            free(d);
+            return NULL;
+        }
+        cga_interpolate_init();
     }
     d->ipl_bank   = 0; /* hardware reset enters the ITF bank */
     d->flash_bank = 0xffu;
@@ -1466,6 +1606,7 @@ pc98_close(void *priv)
 
     /* The frame timer lives inside this allocation and is linked into 86Box's
      * timer list, so it has to be taken out before the memory goes away. */
+    pc98_memsw_save(d);
     timer_disable(&d->scan_timer);
     timer_disable(&d->gdc_timer);
     if (pc98_active == d)
@@ -1473,6 +1614,7 @@ pc98_close(void *priv)
 
     free(d->ipl);
     free(d->firmware_banks);
+    free(d->linear_graphics);
     d->ipl          = NULL;
     d->core.ipl_rom = NULL;
     pc98_video_destroy(&d->core);
@@ -1491,6 +1633,14 @@ pc9801_video_get_model(void *priv)
     return priv ? ((pc98_86box_t *) priv)->model : PC98_MODEL_VX;
 }
 
+static const device_config_t pc98_video_config[] = {
+    { .name        = "linear_line_doubling",
+      .description = "Linear interpolation (200-line graphics)",
+      .type        = CONFIG_BINARY,
+      .default_int = 0 },
+    { .name = "", .type = CONFIG_END }
+};
+
 const device_t pc9801_video_device = {
     .name          = "NEC PC-9801 dual GDC + GRCG/EGC",
     .internal_name = "pc9801_video",
@@ -1502,7 +1652,7 @@ const device_t pc9801_video_device = {
     .available     = pc98_available,
     .speed_changed = pc98_speed_changed,
     .force_redraw  = pc98_force_redraw,
-    .config        = NULL
+    .config        = pc98_video_config
 };
 
 const device_t pc9801bx4_video_device = {
@@ -1515,5 +1665,6 @@ const device_t pc9801bx4_video_device = {
     .reset         = pc98_reset,
     .available     = pc98_bx4_available,
     .speed_changed = pc98_speed_changed,
-    .force_redraw  = pc98_force_redraw
+    .force_redraw  = pc98_force_redraw,
+    .config        = pc98_video_config
 };
