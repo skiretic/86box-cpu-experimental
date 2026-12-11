@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-12-07 13:07+0000\n"
+"PO-Revision-Date: 2026-12-11 01:03+0000\n"
 "Last-Translator: BlueRain-debug <bluerain.debug@gmail.com>\n"
 "Language-Team: Chinese (Simplified Han script) <https://weblate.86box.net/"
 "projects/86box/86box/zh_Hans/>\n"
@@ -26,10 +26,10 @@ msgid "&Hard reset"
 msgstr "硬重置(&H)"
 
 msgid "&Ctrl+Alt+Del"
-msgstr "发送Ctrl+Alt+Del(&C)"
+msgstr "发送 Ctrl+Alt+Del(&C)"
 
 msgid "Ctrl+Alt+&Esc"
-msgstr "发送Ctrl+Alt+Esc(&E)"
+msgstr "发送 Ctrl+Alt+Esc(&E)"
 
 msgid "&Pause"
 msgstr "暂停(&P)"
@@ -50,7 +50,7 @@ msgid "&Hide status bar"
 msgstr "隐藏状态栏(&H)"
 
 msgid "Show US&B activity"
-msgstr "显示USB活动(&B)"
+msgstr "显示 USB 活动(&B)"
 
 msgid "Hide &toolbar"
 msgstr "隐藏工具栏(&T)"
@@ -68,7 +68,7 @@ msgid "Re&nderer"
 msgstr "渲染器(&N)"
 
 msgid "&Qt (Software)"
-msgstr "Qt (软渲)(&Q)"
+msgstr "Qt (软件渲染)(&Q)"
 
 msgid "Open&GL"
 msgstr "OpenGL(&G)"
@@ -97,32 +97,8 @@ msgstr "窗口缩放系数(&W)"
 msgid "&0.5x"
 msgstr "&0.5x"
 
-msgid "&1x"
-msgstr "&1x"
-
 msgid "1.&5x"
 msgstr "1.&5x"
-
-msgid "&2x"
-msgstr "&2x"
-
-msgid "&3x"
-msgstr "&3x"
-
-msgid "&4x"
-msgstr "&4x"
-
-msgid "&5x"
-msgstr "&5x"
-
-msgid "&6x"
-msgstr "&6x"
-
-msgid "&7x"
-msgstr "&7x"
-
-msgid "&8x"
-msgstr "&8x"
 
 msgid "Fi&lter method"
 msgstr "过滤方式(&L)"
@@ -161,16 +137,16 @@ msgid "&Center"
 msgstr "居中(&C)"
 
 msgid "4:3 Cen&ter"
-msgstr "4:3居中(&T)"
+msgstr "4:3 居中(&T)"
 
 msgid "4:3 Integer scale (&vertical)"
 msgstr "4:3 整数缩放（垂直方向）(&V)"
 
 msgid "Inverted VGA monitor"
-msgstr "VGA 显示器反色显示"
+msgstr "VGA 显示器反色"
 
 msgid "VGA screen type:"
-msgstr "VGA 屏幕类型:"
+msgstr "VGA 显示器类型:"
 
 msgid "RGB Color"
 msgstr "RGB 彩色"
@@ -194,7 +170,7 @@ msgid "White monitor"
 msgstr "白色单色显示器"
 
 msgid "Grayscale conversion type:"
-msgstr "灰度转换类型:"
+msgstr "灰度转换方式:"
 
 msgid "Average"
 msgstr "平均"
@@ -203,13 +179,13 @@ msgid "Overscan"
 msgstr "过扫描"
 
 msgid "Change contrast for monochrome display"
-msgstr "更改单色显示对比度"
+msgstr "调整单色显示对比度"
 
 msgid "Disable pixel and line doubling"
-msgstr "禁用像素和行倍增"
+msgstr "禁用像素与行倍增"
 
-msgid "Video capture card"
-msgstr "视频采集卡"
+msgid "Video capture card:"
+msgstr "视频采集卡:"
 
 msgid "Video input"
 msgstr "视频输入"
@@ -389,25 +365,25 @@ msgid "Sound &gain…"
 msgstr "音量增益(&G)…"
 
 msgid "M&IDI output device"
-msgstr "MIDI输出设备(&I)"
+msgstr "MIDI 输出设备(&I)"
 
 msgid "Restart &device"
 msgstr "重启设备(&D)"
 
 msgid "Send MIDI &command"
-msgstr "发送MIDI命令(&C)"
+msgstr "发送 MIDI 命令(&C)"
 
 msgid "&GM System On"
-msgstr "开启GM系统(&G)"
+msgstr "开启 GM 系统(&G)"
 
 msgid "G&S Reset"
-msgstr "重置GS(&S)"
+msgstr "重置 GS(&S)"
 
 msgid "&XG System On"
-msgstr "开启XG系统(&X)"
+msgstr "开启 XG 系统(&X)"
 
 msgid "&MT-32 Reset"
-msgstr "重置MT-32(&M)"
+msgstr "重置 MT-32(&M)"
 
 msgid "All &notes off"
 msgstr "关闭所有音符(&N)"
@@ -494,7 +470,7 @@ msgid "Removable disk type:"
 msgstr "可移动磁盘类型："
 
 msgid "MO type:"
-msgstr "MO盘类型："
+msgstr "MO 盘类型："
 
 msgid "Settings"
 msgstr "设置"
@@ -551,16 +527,16 @@ msgid "Machine type:"
 msgstr "机器类型:"
 
 msgid "[1989] i486 (Socket 168 and 1)"
-msgstr "[1989] i486（Socket 168及Socket 1）"
+msgstr "[1989] i486 (Socket 168及Socket 1)"
 
 msgid "[1994] i486 (Miscellaneous)"
-msgstr "[1994] i486（杂项）"
+msgstr "[1994] i486 (其它种类)"
 
 msgid "[1995] Socket 7 (Single Voltage)"
-msgstr "[1995] Socket 7（单电压）"
+msgstr "[1995] Socket 7 (单电压)"
 
 msgid "[1996] Socket 7 (Dual Voltage)"
-msgstr "[1996] Socket 7（双电压）"
+msgstr "[1996] Socket 7 (双电压)"
 
 msgid "Miscellaneous"
 msgstr "杂项"
@@ -620,34 +596,34 @@ msgid "Synchronize with host clock"
 msgstr "与主机时钟同步"
 
 msgid "Time zone:"
-msgstr "时区："
+msgstr "时区:"
 
 msgid "Local"
 msgstr "本地时区"
 
 msgid "UTC"
-msgstr "协调世界时（UTC）"
+msgstr "协调世界时 (UTC)"
 
 msgid "Date:"
-msgstr "日期："
+msgstr "日期:"
 
 msgid "Match the host"
 msgstr "匹配主机"
 
 msgid "Offset the year by:"
-msgstr "年份偏移量："
+msgstr "年份偏移量:"
 
 msgid "(currently %1)"
-msgstr "（当前为 %1）"
+msgstr "(当前为 %1)"
 
 msgid "Always use the year:"
-msgstr "固定年份："
+msgstr "固定年份:"
 
 msgid "Do not synchronize the date"
 msgstr "不同步日期"
 
 msgid "Use the 486 interpreter for 286 and 386 processors"
-msgstr "为286及386处理器应用486解释器"
+msgstr "为 286 及 386 处理器应用 486 解释器"
 
 msgid "Dynamic recompiler"
 msgstr "动态重编译器"
@@ -659,13 +635,19 @@ msgid "Dynamic recompiler is inactive"
 msgstr "动态重编译器已被停用"
 
 msgid "Debug registers on 486 and later processors"
-msgstr "486及更新的处理器上的调试寄存器"
+msgstr "486 及更新的处理器上的调试寄存器"
 
 msgid "Video:"
 msgstr "显卡:"
 
 msgid "Video #2:"
 msgstr "显卡 #2:"
+
+msgid "Video #3:"
+msgstr "显卡 #3:"
+
+msgid "Video #4:"
+msgstr "显卡 #4:"
 
 msgid "Monitor"
 msgstr "显示器"
@@ -726,7 +708,7 @@ msgid "&Tablet"
 msgstr "触控板(&T)"
 
 msgid "Tablet (&Crosshair)"
-msgstr "触控板（十字光标）(&C)"
+msgstr "触控板 (十字光标)(&C)"
 
 msgid "Joystick:"
 msgstr "操纵杆:"
@@ -771,10 +753,13 @@ msgid "Standalone MPU-401"
 msgstr "独立 MPU-401"
 
 msgid "Use FLOAT32 sound"
-msgstr "使用单精度浮点（FLOAT32）音频"
+msgstr "使用单精度浮点 (FLOAT32) 音频"
 
 msgid "FM synth driver:"
-msgstr "FM合成器驱动:"
+msgstr "FM 合成器驱动:"
+
+msgid "C/MS synth driver:"
+msgstr "C/MS 合成器驱动:"
 
 msgid "Nuked (more accurate)"
 msgstr "Nuked (更准确)"
@@ -782,12 +767,18 @@ msgstr "Nuked (更准确)"
 msgid "YMFM (faster)"
 msgstr "YMFM (更快)"
 
+msgid "SAASound (more accurate)"
+msgstr "SAASound (更准确)"
+
+msgid "Legacy"
+msgstr "旧版核心"
+
 msgid "FM Radio Stations"
 msgstr "FM 广播电台"
 
 msgid "Stations broadcast to the emulated FM tuners of this machine. Audio files and network streams are decoded with FFmpeg (set in the video input settings)."
-msgstr "广播电台的信号会送入本机模拟的 FM 调谐器。音频文件和网络推流由 FFmpeg "
-"解码(在视频输入设置中配置)。"
+msgstr "电台信号会送入本机模拟的 FM 调谐器。音频文件与网络串流由 FFmpeg 解码 (在 "
+"\"视频输入\" 设置中配置)。"
 
 msgid "Frequency (MHz)"
 msgstr "频率 (单位 MHz)"
@@ -823,7 +814,7 @@ msgid "Audio of the video input set in the display settings"
 msgstr "显示设置中所选视频输入的音频"
 
 msgid "Tone frequency in Hz (1000 if empty)"
-msgstr "测试音频率（单位 Hz，留空则为 1000Hz）"
+msgstr "测试音频率 (单位 Hz，留空则为 1000Hz)"
 
 msgid "Select audio file"
 msgstr "选择音频文件"
@@ -855,48 +846,48 @@ msgid "CD-ROM controller:"
 msgstr "CD-ROM 控制器:"
 
 msgid "Mitsumi interface"
-msgstr "三美（Mitsumi）接口"
+msgstr "三美 (米苏米，Mitsumi) 接口"
 
 msgid "MKE/Panasonic interface"
 msgstr "松下接口"
 
 msgid "MKE/Panasonic interface (Creative)"
-msgstr "松下接口（创新科技）"
+msgstr "松下接口 (创新科技)"
 
 msgid "IDE controller"
 msgstr "IDE 控制器"
 
-msgid "IDE Controller (Dual-Channel)"
-msgstr "IDE 控制器（双通道）"
+msgid "IDE controller (dual-channel)"
+msgstr "IDE 控制器 (双通道)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "PC/AT IDE 控制器"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
-msgstr "PC/AT IDE 控制器（双通道）"
+msgid "PC/AT IDE controller (dual-channel)"
+msgstr "PC/AT IDE 控制器 (双通道)"
 
-msgid "PC/AT XTIDE (Primary Only)"
-msgstr "PC/AT XTIDE（仅主通道）"
+msgid "PC/AT XTIDE (primary only)"
+msgstr "PC/AT XTIDE (仅主通道)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
-msgstr "PS/2 AT XTIDE (1.1.5)（仅主通道）"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
+msgstr "PS/2 AT XTIDE (1.1.5) (仅主通道)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0646（第三和第四控制器）"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
+msgstr "CMD PCI-0646 (第三和第四控制器)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0648（第三和第四控制器）"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
+msgstr "CMD PCI-0648 (第三和第四控制器)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0649（第三和第四控制器）"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
+msgstr "CMD PCI-0649 (第三和第四控制器)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "McIDE 控制器"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "第三 IDE 控制器"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "第四 IDE 控制器"
 
 msgid "Hard disk controllers"
@@ -921,10 +912,10 @@ msgid "Cassette"
 msgstr "盒式磁带"
 
 msgid "Turbo IDE"
-msgstr "加速IDE"
+msgstr "加速 IDE"
 
 msgid "Removes the IDE transfer mode speed limit. Hard disk and CD-ROM drive timings still apply."
-msgstr "移除IDE传输模式速度限制。硬盘及光驱时序仍将保持。"
+msgstr "移除 IDE 传输模式速度限制。硬盘及光驱时序仍将保持。"
 
 msgid "Hard disks:"
 msgstr "硬盘:"
@@ -963,16 +954,16 @@ msgid "%1: no free channels"
 msgstr "%1: 无空置通道"
 
 msgid "%1: channels %2 in use"
-msgstr "%1: 通道%2正在被占用"
+msgstr "%1: 通道 %2 正在被占用"
 
 msgid "IDE Conflict"
-msgstr "IDE冲突"
+msgstr "IDE 冲突"
 
 msgid "These IDE controllers need channels that another device already has, and will not work:"
-msgstr "以下IDE控制器所需的通道资源已被其他设备占用，无法正常工作："
+msgstr "以下 IDE 控制器所需的通道资源已被其他设备占用，无法正常工作:"
 
 msgid "Do you want to save the configuration anyway?"
-msgstr "确定仍然保存配置吗？"
+msgstr "确定仍然保存配置吗?"
 
 msgid "ID:"
 msgstr "ID:"
@@ -1050,13 +1041,13 @@ msgid "CD-ROM:"
 msgstr "光盘:"
 
 msgid "MO drives"
-msgstr "磁光盘驱动器"
+msgstr "MO 盘 (磁光盘) 驱动器"
 
 msgid "MD DATA drives"
 msgstr "MD DATA驱动器"
 
 msgid "MO:"
-msgstr "磁光盘:"
+msgstr "MO 盘 (磁光盘):"
 
 msgid "Removable disk drives"
 msgstr "可移动磁盘驱动器"
@@ -1095,10 +1086,10 @@ msgid "Generic ISA ROM Board"
 msgstr "通用 ISA ROM 卡"
 
 msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
-msgstr "未找到相应设备。请确认已启用当前主机的VT-d或IOMMU功能。"
+msgstr "未找到相应设备。请确认已启用当前主机的 VT-d 或 IOMMU 功能。"
 
 msgid "Custom ROM:"
-msgstr "自定义ROM:"
+msgstr "自定义 ROM:"
 
 msgid "Group"
 msgstr "组"
@@ -1158,7 +1149,7 @@ msgid "Tape images"
 msgstr "磁带镜像"
 
 msgid "Image %1"
-msgstr "镜像%1"
+msgstr "镜像 %1"
 
 msgid "%1 could not find any usable ROM images.\n\nPlease <a href=\"%2\">download</a> a ROM set and extract it into the \"roms\" directory."
 msgstr "%1 找不到任何可用的 ROM 映像。\n\n请<a href=\"%2\">下载</a> ROM 包并将其解压到 \"roms\" 文件夹中。"
@@ -1167,7 +1158,7 @@ msgid "(empty)"
 msgstr "(空)"
 
 msgid "(not available)"
-msgstr "（不可用）"
+msgstr "(不可用)"
 
 msgid "All files"
 msgstr "所有文件"
@@ -1218,13 +1209,13 @@ msgid "%1 (not detected)"
 msgstr "%1 (未检测到)"
 
 msgid "%1 Hz (host will resample)"
-msgstr "%1 Hz（主机将进行重采样）"
+msgstr "%1 Hz (主机将进行重采样)"
 
 msgid "Network"
 msgstr "网络"
 
 msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
-msgstr "将IPv4和ARP作为802.3 LLC/SNAP接收"
+msgstr "将 IPv4 和 ARP 作为 802.3 LLC/SNAP 接收"
 
 msgid "Ports (COM & LPT)"
 msgstr "端口 (COM 和 LPT)"
@@ -1296,53 +1287,53 @@ msgid "Other peripherals"
 msgstr "其他外围设备"
 
 msgid "CompactFlash: %1 (write-protected)"
-msgstr "CompactFlash： %1（写保护）"
+msgstr "CompactFlash: %1 (写保护)"
 
 msgid "CompactFlash: %1"
 msgstr "CompactFlash: %1"
 
 msgid "Empty (take the card out)"
-msgstr "清空（取出卡）"
+msgstr "清空 (取出卡)"
 
 msgid "CompactFlash"
-msgstr "CompactFlash"
+msgstr "CompactFlash (CF 卡)"
 
 msgid "&New CompactFlash card…"
-msgstr "新建CompactFlash（CF）卡(&N)…"
+msgstr "新建 CF 卡(&N)…"
 
 msgid "New CompactFlash card"
-msgstr "新建CompactFlash（CF）卡"
+msgstr "新建 CF 卡"
 
 msgid "Insert CompactFlash card"
-msgstr "插入CompactFlash（CF）卡"
+msgstr "插入 CF 卡"
 
 msgid "&Remove CompactFlash card"
-msgstr "移除CompactFlash（CF）卡(&R)"
+msgstr "移除 CF 卡(&R)"
 
 msgid "Could not use %1 as a CompactFlash image."
-msgstr "无法将 %1 用作 CompactFlash 映像。"
+msgstr "无法将 %1 用作 CF 卡映像。"
 
 msgid "PCMCIA"
 msgstr "PCMCIA"
 
 msgid "PC Card controller (Cirrus Logic CL-PD6722, ISA, ports 3E0h-3E1h)"
-msgstr "PC卡控制器（Cirrus Logic CL-PD6722，ISA，端口3E0h-3E1h）"
+msgstr "PC 卡 (PCMCIA) 控制器 (Cirrus Logic CL-PD6722, ISA, 端口 3E0h-3E1h)"
 
 msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller with two sockets, as found in laptops and on PC Card adapter cards.\nDOS card and socket services, Windows 95/98 and Linux (i82365) find it."
 msgstr ""
-"带有两个插槽的Intel "
-"82365SL兼容PC卡（PCMCIA）控制器，常见于笔记本电脑和PC卡转接卡。\n"
-"DOS下的Card Services和Socket Services、Windows 95/"
-"98以及Linux（i82365）驱动均可识别该控制器。"
+"带有两个插槽的 Intel 82365SL 兼容PC卡 (PCMCIA) 控制器，常见于笔记本电脑和 PC "
+"卡转接卡。\n"
+"DOS 下的 Card Services 和 Socket Services、Windows 95/98 以及 Linux (i82365) "
+"驱动均可识别该控制器。"
 
 msgid "Network:"
-msgstr "网络："
+msgstr "网络:"
 
 msgid "Socket %1"
 msgstr "插槽 %1"
 
 msgid "Socket %1: %2"
-msgstr "插槽 %1：%2"
+msgstr "插槽 %1: %2"
 
 msgid "Other devices"
 msgstr "其他设备"
@@ -1517,7 +1508,7 @@ msgid "MO images"
 msgstr "MO 盘 (磁光盘) 镜像"
 
 msgid "MD DATA images"
-msgstr "MD DATA镜像"
+msgstr "MD DATA 镜像"
 
 msgid "&MD DATA %1 (%2): %3"
 msgstr "MD DATA(&M) %1 (%2): %3"
@@ -1577,7 +1568,7 @@ msgid "Unsupported Hardware"
 msgstr "不支持的硬件"
 
 msgid "Hardware in this machine profile is not supported by this current build of 86Box."
-msgstr "设备配置文件中的部分硬件不受当前版本86Box支持。"
+msgstr "设备配置文件中的部分硬件不受当前版本 86Box 支持。"
 
 msgid "(and %i others)"
 msgstr "(还有 %i 项)"
@@ -1728,6 +1719,27 @@ msgstr "高级"
 msgid "Compatibility"
 msgstr "兼容性"
 
+msgid "Host keyboard mapping"
+msgstr "主机键盘映射"
+
+msgid "PC-98 key positions"
+msgstr "PC-98 键位"
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr "US ANSI 符号 (PC-98 键位图)"
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr "US ANSI 符号 (Plamo Linux)"
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr "启动时初始化内存开关 (SW3)"
+
+msgid "Onboard 26K sound (SW7)"
+msgstr "板载 26K 声卡 (SW7)"
+
+msgid "Onboard: %1"
+msgstr "板载：%1"
+
 msgid "Floppy port switching (SW3-1)"
 msgstr "软驱端口切换 (SW3-1)"
 
@@ -1753,7 +1765,7 @@ msgid "Raise IRQ 2 on every vertical retrace"
 msgstr "每次垂直回扫时触发 IRQ 2"
 
 msgid "Skip BIOS timer checks (CPU upgrades)"
-msgstr "为升级过的 CPU 跳过 BIOS 计时器检查"
+msgstr "跳过 BIOS 定时器检查（处理器升级）"
 
 msgid "Override CPU type in BDA (0480h)"
 msgstr "覆写 BDA (0480h) 中的 CPU 类型信息"
@@ -1840,7 +1852,7 @@ msgid "20 MB (4-head)"
 msgstr "20 MB (4 磁头)"
 
 msgid "Graphics GDC clock (SW2-8)"
-msgstr "图形GDC时钟 (SW2-8)"
+msgstr "图形 GDC 时钟 (SW2-8)"
 
 msgid "2.5 MHz"
 msgstr "2.5 MHz"
@@ -1852,7 +1864,7 @@ msgid "Monitor in sleep mode"
 msgstr "显示器处于睡眠状态"
 
 msgid "GLSL shaders"
-msgstr "GLSL着色器"
+msgstr "GLSL 着色器"
 
 msgid "You are loading an unsupported configuration"
 msgstr "正在加载不受支持的配置"
@@ -1954,13 +1966,13 @@ msgid "Choose configuration file"
 msgstr "选择配置文件"
 
 msgid "86Box configuration files (86box.cfg)"
-msgstr "86Box 配置文件（86box.cfg）"
+msgstr "86Box 配置文件 (86box.cfg)"
 
 msgid "Configuration read failed"
 msgstr "读取配置失败"
 
 msgid "Unable to open the selected configuration file for reading: %1"
-msgstr "无法打开选定的配置文件进行读取：%1"
+msgstr "无法打开选定的配置文件进行读取: %1"
 
 msgid "Use regular expressions in search box"
 msgstr "在搜索框中使用正则表达式"
@@ -1972,10 +1984,10 @@ msgid "Discord"
 msgstr "Discord"
 
 msgid "Show running machines in my Discord status"
-msgstr "在我的Discord动态中展示当前在运行的虚拟机"
+msgstr "在我的 Discord 动态中展示当前在运行的虚拟机"
 
 msgid "Details shown:"
-msgstr "显示的细节："
+msgstr "显示的细节:"
 
 msgid "Machine name and hardware"
 msgstr "机器名称与硬件"
@@ -1987,15 +1999,15 @@ msgid "No details"
 msgstr "无详细信息"
 
 msgid "Using %1"
-msgstr "正在使用%1"
+msgstr "正在使用 %1"
 
 msgid "%n machine(s) active"
 msgid_plural "%n machines active"
-msgstr[0] "%n台虚拟机正在运行"
+msgstr[0] "%n 台虚拟机正在运行"
 
 msgid " (+%n more)"
 msgid_plural " (+%n more)"
-msgstr[0] " （还有%n台）"
+msgstr[0] " (还有 %n 台)"
 
 msgid "%n machine(s) are currently active. Are you sure you want to exit the VM manager anyway?"
 msgid_plural "%n machines are currently active. Are you sure you want to exit the VM manager anyway?"
@@ -2008,7 +2020,7 @@ msgid "Introduction"
 msgstr "概述"
 
 msgid "This will help you add a new system to 86Box."
-msgstr "此向导将协助在86Box中添加一个新系统。"
+msgstr "此向导将协助在 86Box 中添加一个新虚拟机。"
 
 msgid "New configuration"
 msgstr "新配置"
@@ -2149,13 +2161,13 @@ msgid "Version"
 msgstr "版本"
 
 msgid "An update to 86Box is available: %1 %2"
-msgstr "86Box 有可用更新：%1 %2"
+msgstr "86Box 现有可用更新: %1 %2"
 
 msgid "An error has occurred while checking for updates: %1"
-msgstr "检查更新时发生错误：%1"
+msgstr "检查更新时发生错误: %1"
 
 msgid "<b>An update to 86Box is available!</b>"
-msgstr "<b>86Box有更新可用！</b>"
+msgstr "<b>86Box有更新可用!</b>"
 
 msgid "Warning"
 msgstr "警告"
@@ -2165,18 +2177,19 @@ msgstr "强制终止(&K)"
 
 msgid "Killing a virtual machine can cause data loss. Only do this if the 86Box process gets stuck.\n\nDo you really wish to kill the virtual machine \"%1\"?"
 msgstr ""
-"强制终止虚拟机可能导致数据丢失。仅在86Box进程卡住时才执行此操作。\n"
+"此时强制终止虚拟机可能导致未保存的数据丢失。建议只在 86Box "
+"虚拟机进程卡住时执行此操作。\n"
 "\n"
-"确定要强制终止虚拟机 \"%1\" 吗？"
+"你确定要强制终止虚拟机 \"%1\" 吗?"
 
 msgid "&Delete"
 msgstr "删除(&D)"
 
 msgid "Do you really want to delete the virtual machine \"%1\" and all its files?"
-msgstr "确定要删除虚拟机“%1”及其所有文件吗？"
+msgstr "确定要删除虚拟机 \"%1\"及其所有文件吗?"
 
 msgid "This action cannot be undone!"
-msgstr "此操作无法撤销！"
+msgstr "此操作无法撤销!"
 
 msgid "Show &config file"
 msgstr "显示配置文件(&C)"
@@ -2236,10 +2249,10 @@ msgid "Hard disk (%1)"
 msgstr "硬盘 (%1)"
 
 msgid "Board LED"
-msgstr "板载LED"
+msgstr "板载 LED"
 
 msgid "Board LED %1"
-msgstr "板载LED %1"
+msgstr "板载 LED %1"
 
 msgid "Custom…"
 msgstr "自定义…"
@@ -2254,10 +2267,10 @@ msgid "Add Existing Hard Disk"
 msgstr "添加已存在的硬盘"
 
 msgid "HDI disk images cannot be larger than 4 GB."
-msgstr "HDI磁盘镜像不能超过4GB。"
+msgstr "HDI 磁盘镜像不能超过 4GB。"
 
 msgid "Disk images cannot be larger than 127 GB."
-msgstr "磁盘镜像不能超过127GB。"
+msgstr "磁盘镜像不能超过 127GB。"
 
 msgid "Hard disk images"
 msgstr "硬盘镜像"
@@ -2293,7 +2306,7 @@ msgid "Remember to partition and format the newly-created drive."
 msgstr "请记得分区并格式化新创建的驱动器。"
 
 msgid "The selected file will be overwritten. Are you sure you want to use it?"
-msgstr "选定的文件将被覆盖。确定继续使用此文件吗？"
+msgstr "选定的文件将被覆盖。确定继续使用此文件吗?"
 
 msgid "Unsupported disk image"
 msgstr "不支持的磁盘镜像"
@@ -2332,10 +2345,10 @@ msgid "Raw image"
 msgstr "原始镜像"
 
 msgid "HDI image"
-msgstr "HDI镜像"
+msgstr "HDI 镜像"
 
 msgid "HDX image"
-msgstr "HDX镜像"
+msgstr "HDX 镜像"
 
 msgid "Fixed-size VHD"
 msgstr "固定大小 VHD"
@@ -2353,10 +2366,10 @@ msgid "Raw image (.img)"
 msgstr "原始镜像 (.img)"
 
 msgid "HDI image (.hdi)"
-msgstr "HDI镜像 (.hdi)"
+msgstr "HDI 镜像 (.hdi)"
 
 msgid "HDX image (.hdx)"
-msgstr "HDX镜像 (.hdx)"
+msgstr "HDX 镜像 (.hdx)"
 
 msgid "Fixed-size VHD (.vhd)"
 msgstr "固定大小 VHD (.vhd)"
@@ -2509,7 +2522,7 @@ msgid "Auto-pause on dialog boxes"
 msgstr "在弹窗时自动暂停"
 
 msgid "WinBox is no longer supported"
-msgstr "WinBox已不再受支持"
+msgstr "WinBox 已不再受支持"
 
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making 86Box even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of 86Box. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to 86box.net for a list of other managers you can use."
 msgstr ""
@@ -2538,10 +2551,10 @@ msgid "Device"
 msgstr "设备"
 
 msgid "%1 (X axis)"
-msgstr "%1（X 轴）"
+msgstr "%1 (X 轴)"
 
 msgid "%1 (Y axis)"
-msgstr "%1（Y 轴）"
+msgstr "%1 (Y 轴)"
 
 msgid "PCI devices"
 msgstr "PCI 设备"
@@ -2553,7 +2566,7 @@ msgid "No PCI devices."
 msgstr "无 PCI 设备。"
 
 msgid "List of PCI devices:"
-msgstr "PCI 设备清单："
+msgstr "PCI 设备清单:"
 
 msgid "MCA devices"
 msgstr "MCA 设备"
@@ -2565,7 +2578,7 @@ msgid "No MCA devices."
 msgstr "无 MCA 设备。"
 
 msgid "List of MCA devices:"
-msgstr "MCA 设备清单："
+msgstr "MCA 设备清单:"
 
 msgid "EISA devices"
 msgstr "EISA 设备"
@@ -2595,7 +2608,7 @@ msgid "&Pen"
 msgstr "笔(&P)"
 
 msgid "&Host CD/DVD Drive (%1)"
-msgstr "主机CD/DVD驱动器（%1）(&H)"
+msgstr "主机CD/DVD驱动器 (%1)(&H)"
 
 msgid "&Connected"
 msgstr "已连接(&C)"
@@ -2671,9 +2684,9 @@ msgstr "这台机器可能被移动或复制过。"
 
 msgid "In order to ensure proper networking functionality, 86Box needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
 msgstr ""
-"为了确保网络功能正常，86Box确定知道这台机器是否被移动或复制。\n"
+"为了确保网络功能正常，86Box 确定知道这台机器是否被移动或复制。\n"
 "\n"
-"如不确定，请选择\"我已复制这台机器\"。"
+"如不确定，请选择 \"我已复制这台机器\"。"
 
 msgid "I Moved It"
 msgstr "我已移动这台机器"
@@ -2751,7 +2764,7 @@ msgid "Logitech/Microsoft Bus Mouse"
 msgstr "Logitech/Microsoft 总线鼠标"
 
 msgid "Microsoft Bus Mouse (InPort)"
-msgstr "Microsoft 总线鼠标（InPort）"
+msgstr "Microsoft 总线鼠标 (InPort)"
 
 msgid "Mouse Systems Serial Mouse"
 msgstr "Mouse Systems 串行鼠标"
@@ -2793,7 +2806,7 @@ msgid "Roland MT-32 Emulation"
 msgstr "Roland MT-32 仿真"
 
 msgid "Roland MT-32 (New) Emulation"
-msgstr "Roland MT-32（新）仿真"
+msgstr "Roland MT-32 (新) 仿真"
 
 msgid "Roland CM-32L Emulation"
 msgstr "Roland CM-32L 仿真"
@@ -2829,16 +2842,16 @@ msgid "BIOS file (ROM #4)"
 msgstr "BIOS 文件 (ROM 4)"
 
 msgid "BIOS address"
-msgstr "BIOS地址"
+msgstr "BIOS 地址"
 
 msgid "BIOS address (ROM #1)"
-msgstr "BIOS地址 (ROM 1)"
+msgstr "BIOS 地址 (ROM 1)"
 
 msgid "BIOS address (ROM #2)"
-msgstr "BIOS地址 (ROM 2)"
+msgstr "BIOS 地址 (ROM 2)"
 
 msgid "BIOS address (ROM #3)"
-msgstr "BIOS地址 (ROM 3)"
+msgstr "BIOS 地址 (ROM 3)"
 
 msgid "BIOS address (ROM #4)"
 msgstr "BIOS地址 (ROM 4)"
@@ -3100,6 +3113,27 @@ msgstr "环绕声模块"
 
 msgid "SB Address"
 msgstr "Sound Blaster 地址"
+
+msgid "SB Address (SW1-3)"
+msgstr "SB 地址 (SW1-3)"
+
+msgid "SB IRQ (SW4-5)"
+msgstr "SB IRQ (SW4-5)"
+
+msgid "Initial DMA"
+msgstr "初始 DMA"
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr "启用 OPN (SW6, JP4/JP5)"
+
+msgid "OPN Address (SW7)"
+msgstr "OPN 地址 (SW7)"
+
+msgid "OPN IRQ (SW8-9)"
+msgstr "OPN IRQ (SW8-9)"
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr "启用 ASP (JP2/JP3)"
 
 msgid "Adlib Address"
 msgstr "AdLib 地址"
@@ -3378,7 +3412,7 @@ msgid "A3 - SMT2 Serial / SMT3(R)V"
 msgstr "A3 - SMT2 串行 / SMT3(R)V"
 
 msgid "Q1 - SMT3(R) Serial"
-msgstr "Q1 - SMT3(R)串行"
+msgstr "Q1 - SMT3(R) Serial"
 
 msgid "8 KB"
 msgstr "8 KB"
@@ -4150,13 +4184,22 @@ msgid "Raw"
 msgstr "原始"
 
 msgid "Use EDC/ECC emulation"
-msgstr "使用EDC/ECC模拟"
+msgstr "使用 EDC/ECC 模拟"
 
 msgid "Audio output device:"
 msgstr "音频输出设备:"
 
 msgid "System Default"
 msgstr "系统默认"
+
+msgid "Resampler:"
+msgstr "重采样器:"
+
+msgid "fastest, lowest quality"
+msgstr "最快，质量最低"
+
+msgid "slowest, best quality"
+msgstr "最慢，质量最佳"
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "无法打开镜像或文件夹 \"%s\"。"
@@ -4534,7 +4577,7 @@ msgid "Physical"
 msgstr "实际"
 
 msgid "Address, register or seg:off"
-msgstr "常规地址、寄存器或 [段:偏移] 地址"
+msgstr "十六进制地址、寄存器或段:偏移"
 
 msgid "Go"
 msgstr "前往"
@@ -4983,7 +5026,7 @@ msgid "Network to guest queue limit (back-pressure)"
 msgstr "网络到客户机队列上限 (背压)"
 
 msgid "Unlimited (legacy)"
-msgstr "无限制 (老式)"
+msgstr "无限制 (旧版)"
 
 msgid "250 ms of line time"
 msgstr "250 毫秒线路时长"
@@ -5092,12 +5135,6 @@ msgstr "自定义容量:"
 
 msgid "None (blank)"
 msgstr "无 (空白)"
-
-msgid "FAT16"
-msgstr "FAT16"
-
-msgid "FAT32"
-msgstr "FAT32"
 
 msgid "Format:"
 msgstr "格式:"
@@ -5218,9 +5255,6 @@ msgstr "留空则从系统 PATH 中查找 FFmpeg。"
 msgid "Executables"
 msgstr "可执行文件"
 
-msgid "Audio backend:"
-msgstr "音频后端:"
-
 msgid "Host bridge"
 msgstr "主桥"
 
@@ -5288,7 +5322,7 @@ msgid "Cannot decode image: %1"
 msgstr "无法解码图片: %1"
 
 msgid "FFmpeg executable was not found. Set its path in Preferences under Emulator."
-msgstr "未找到 FFmpeg 可执行文件。请在“首选项”的“模拟器”页面中设置其路径。"
+msgstr "未找到 FFmpeg 可执行文件。请在 \"首选项\" 的 \"模拟器\" 页面中设置其路径。"
 
 msgid "Enter a valid stream URL."
 msgstr "请输入有效的流媒体 URL。"
@@ -6053,7 +6087,7 @@ msgid "SOFTRESET clears it"
 msgstr "SOFTRESET 时清除"
 
 msgid "Render time (microseconds)"
-msgstr "渲染时间 (微秒)"
+msgstr "渲染时间 (单位: ms)"
 
 msgid "Debug: draw a marker tile at the frame origin"
 msgstr "调试: 在帧原点绘制标记图块"
@@ -6119,7 +6153,7 @@ msgid "Enable VPX 3225D video pixel decoder"
 msgstr "启用 VPX 3225D 视频像素解码器"
 
 msgid "16-bit (bottom pins closed - AT-class 16-bit slots only)"
-msgstr "16 位 (短接下方针脚 - 仅限 AT 级 16 位插槽)"
+msgstr "16 位 (短接下方针脚，仅限 AT 级 16 位 ISA 插槽)"
 
 msgid "A00 (Japanese)"
 msgstr "A00 (日文)"
@@ -6131,19 +6165,76 @@ msgid "FM radio"
 msgstr "FM 收音机"
 
 msgid "Odd raster brightness (200-line mode)"
-msgstr ""
+msgstr "奇数扫描行亮度 (200 行模式)"
+
+msgid "Linear interpolation (200-line graphics)"
+msgstr "线性插值 (200 行图形模式)"
 
 msgid "0% (black)"
-msgstr ""
+msgstr "0% (黑)"
 
-msgid "25%"
-msgstr ""
+msgid "Hardware Monitor"
+msgstr "硬件监视器"
 
-msgid "50%"
-msgstr ""
+msgid "Generic"
+msgstr "通用"
 
-msgid "75%"
-msgstr ""
+msgid "RS-MIDI Sound Module"
+msgstr "RS-MIDI 音源模块"
 
-msgid "100%"
-msgstr ""
+msgid "Computer interface"
+msgstr "计算机接口"
+
+msgid "Any bit rate"
+msgstr "任意比特率"
+
+msgid "PC-1 (31250 bps, NEC PC-9800)"
+msgstr "PC-1 (31250 bps, NEC PC-9800)"
+
+msgid "PC-2 (38400 bps, IBM PC/AT)"
+msgstr "PC-2 (38400 bps, IBM PC/AT)"
+
+msgid "PC-9861K serial board"
+msgstr "PC-9861K 串口板"
+
+msgid "Channel 2 (COM2) interrupt"
+msgstr "通道 2 (COM2) 中断"
+
+msgid "Channel 2 (COM2) bit rate (bps)"
+msgstr "通道 2 (COM2) 比特率 (bps)"
+
+msgid "Channel 3 (COM3) interrupt"
+msgstr "通道 3 (COM3) 中断"
+
+msgid "Channel 3 (COM3) bit rate (bps)"
+msgstr "通道 3 (COM3) 比特率 (bps)"
+
+msgid "PC-98 Window Accelerator Board"
+msgstr "PC-98 窗口加速卡"
+
+msgid "[C-BUS] NEC Window Accelerator Board B (PC-9801-85, S3 86c928)"
+msgstr "[C-BUS] NEC 窗口加速卡 B (PC-9801-85, S3 86c928)"
+
+msgid "[C-BUS] NEC Window Accelerator Board B3 (PC-9801-96, Cirrus Logic GD5428)"
+msgstr "[C-BUS] NEC 窗口加速卡 B3 (PC-9801-96, Cirrus Logic GD5428)"
+
+msgid "[MATE Local] NEC Window Accelerator Board A2 (PC-9821A-E11, Matrox MGA-II)"
+msgstr "[MATE Local] NEC 窗口加速卡 A2 (PC-9821A-E11, Matrox MGA-II)"
+
+msgid "B3 VRAM window address (SW1-1, SW1-2)"
+msgstr "B3 显存窗口地址 (SW1-1、SW1-2)"
+
+msgid "OPN timer flag compatibility"
+msgstr "OPN 定时器标志兼容模式"
+
+msgid "TFTP folder:"
+msgstr "TFTP 文件夹:"
+
+msgid "Boot file:"
+msgstr "引导文件:"
+
+msgid "Select TFTP folder"
+msgstr "选择 TFTP 文件夹"
+
+msgid "Select boot file"
+msgstr "选择引导文件"

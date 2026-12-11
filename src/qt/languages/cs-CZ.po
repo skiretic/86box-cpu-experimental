@@ -96,32 +96,8 @@ msgstr "Měřítko &okna"
 msgid "&0.5x"
 msgstr "&0,5x"
 
-msgid "&1x"
-msgstr "&1x"
-
 msgid "1.&5x"
 msgstr "1,&5x"
-
-msgid "&2x"
-msgstr "&2x"
-
-msgid "&3x"
-msgstr "&3x"
-
-msgid "&4x"
-msgstr "&4x"
-
-msgid "&5x"
-msgstr "&5x"
-
-msgid "&6x"
-msgstr "&6x"
-
-msgid "&7x"
-msgstr "&7x"
-
-msgid "&8x"
-msgstr "&8x"
 
 msgid "Fi&lter method"
 msgstr "Metoda &filtrování"
@@ -207,7 +183,7 @@ msgstr "Změnit kontrast černobílé obrazovky"
 msgid "Disable pixel and line doubling"
 msgstr ""
 
-msgid "Video capture card"
+msgid "Video capture card:"
 msgstr ""
 
 msgid "Video input"
@@ -660,6 +636,12 @@ msgstr "Grafický adaptér:"
 msgid "Video #2:"
 msgstr "Grafický adaptér 2:"
 
+msgid "Video #3:"
+msgstr "Grafický adaptér 3:"
+
+msgid "Video #4:"
+msgstr "Grafický adaptér 4:"
+
 msgid "Monitor"
 msgstr "Monitor"
 
@@ -768,11 +750,20 @@ msgstr "Použít zvuk FLOAT32"
 msgid "FM synth driver:"
 msgstr "Ovladač syntezátoru FM:"
 
+msgid "C/MS synth driver:"
+msgstr ""
+
 msgid "Nuked (more accurate)"
 msgstr "Nuked (přesnější)"
 
 msgid "YMFM (faster)"
 msgstr "YMFM (rychlejší)"
+
+msgid "SAASound (more accurate)"
+msgstr ""
+
+msgid "Legacy"
+msgstr ""
 
 msgid "FM Radio Stations"
 msgstr ""
@@ -855,37 +846,37 @@ msgstr "Rozhraní MKE/Panasonic (Creative)"
 msgid "IDE controller"
 msgstr "Řadič IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Řadič IDE (dvoukanálový)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Řadič IDE pro PC/AT"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Řadič IDE pro PC/AT (dvoukanálový)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "XTIDE pro PC/AT (pouze primární kanál)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "AT XTIDE pro PS/2 (1.1.5) (pouze primární kanál)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (terciární a kvartérní kanál)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (terciární a kvartérní kanál)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (terciární a kvartérní kanál)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Řadič McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Terciární řadič IDE"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Kvartérní řadič IDE"
 
 msgid "Hard disk controllers"
@@ -1743,6 +1734,27 @@ msgid "Advanced"
 msgstr ""
 
 msgid "Compatibility"
+msgstr ""
+
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
+msgid "Onboard: %1"
 msgstr ""
 
 msgid "Floppy port switching (SW3-1)"
@@ -3171,6 +3183,27 @@ msgstr "Modul Surround"
 msgid "SB Address"
 msgstr "Adresa SB"
 
+msgid "SB Address (SW1-3)"
+msgstr ""
+
+msgid "SB IRQ (SW4-5)"
+msgstr ""
+
+msgid "Initial DMA"
+msgstr ""
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr ""
+
+msgid "OPN Address (SW7)"
+msgstr ""
+
+msgid "OPN IRQ (SW8-9)"
+msgstr ""
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr ""
+
 msgid "Adlib Address"
 msgstr "Adresa Adlib"
 
@@ -4239,6 +4272,15 @@ msgstr "Výstupní zvukové zařízení:"
 msgid "System Default"
 msgstr "Výchozí nastavení systému"
 
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Obraz nebo složku \"%s\" nelze otevřít."
 
@@ -5172,12 +5214,6 @@ msgstr ""
 msgid "None (blank)"
 msgstr ""
 
-msgid "FAT16"
-msgstr ""
-
-msgid "FAT32"
-msgstr ""
-
 msgid "Format:"
 msgstr ""
 
@@ -5281,9 +5317,6 @@ msgid "Leave blank to find FFmpeg on the system PATH."
 msgstr ""
 
 msgid "Executables"
-msgstr ""
-
-msgid "Audio backend:"
 msgstr ""
 
 msgid "Host bridge"
@@ -6198,17 +6231,74 @@ msgstr ""
 msgid "Odd raster brightness (200-line mode)"
 msgstr ""
 
+msgid "Linear interpolation (200-line graphics)"
+msgstr ""
+
 msgid "0% (black)"
 msgstr ""
 
-msgid "25%"
+msgid "Hardware Monitor"
 msgstr ""
 
-msgid "50%"
+msgid "Generic"
 msgstr ""
 
-msgid "75%"
+msgid "RS-MIDI Sound Module"
 msgstr ""
 
-msgid "100%"
+msgid "Computer interface"
+msgstr ""
+
+msgid "Any bit rate"
+msgstr ""
+
+msgid "PC-1 (31250 bps, NEC PC-9800)"
+msgstr ""
+
+msgid "PC-2 (38400 bps, IBM PC/AT)"
+msgstr ""
+
+msgid "PC-9861K serial board"
+msgstr ""
+
+msgid "Channel 2 (COM2) interrupt"
+msgstr ""
+
+msgid "Channel 2 (COM2) bit rate (bps)"
+msgstr ""
+
+msgid "Channel 3 (COM3) interrupt"
+msgstr ""
+
+msgid "Channel 3 (COM3) bit rate (bps)"
+msgstr ""
+
+msgid "PC-98 Window Accelerator Board"
+msgstr ""
+
+msgid "[C-BUS] NEC Window Accelerator Board B (PC-9801-85, S3 86c928)"
+msgstr ""
+
+msgid "[C-BUS] NEC Window Accelerator Board B3 (PC-9801-96, Cirrus Logic GD5428)"
+msgstr ""
+
+msgid "[MATE Local] NEC Window Accelerator Board A2 (PC-9821A-E11, Matrox MGA-II)"
+msgstr ""
+
+msgid "B3 VRAM window address (SW1-1, SW1-2)"
+msgstr ""
+
+msgid "OPN timer flag compatibility"
+msgstr ""
+
+msgid "TFTP folder:"
+msgstr ""
+
+msgid "Boot file:"
+msgstr ""
+
+msgid "Select TFTP folder"
+msgstr ""
+
+msgid "Select boot file"
 msgstr ""

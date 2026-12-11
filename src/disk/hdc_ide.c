@@ -203,6 +203,11 @@ typedef struct ide_board_t {
     /* A parallel port bridge: INTRQ goes to it instead of the PIC. */
     void     (*lpt_irq)(int set, void *priv);
     void      *lpt_priv;
+
+    /* A controller that wires the INTRQs of several boards to one line
+       (ide_board_set_intrq_callback()): INTRQ goes to it instead of the PIC. */
+    void     (*intrq_cb)(int set, void *priv);
+    void      *intrq_priv;
 } ide_board_t;
 
 struct ide_cf_t {
@@ -752,6 +757,8 @@ ide_irq_update(ide_board_t *dev, UNUSED(int log))
         dev->bm->set_irq(set << 2, dev->bm->priv);
     else if (dev->lpt_irq != NULL)
         dev->lpt_irq(set, dev->lpt_priv);
+    else if (dev->intrq_cb != NULL)
+        dev->intrq_cb(set, dev->intrq_priv);
     else if (dev->irq != -1)
         picint_common(1 << dev->irq, PIC_IRQ_EDGE, set, NULL);
 }
@@ -4884,6 +4891,38 @@ ide_xtide_close(void)
     ide_board_close(0);
 }
 
+/* A board of the NEC PC-98 onboard IDE interface (hdc_ide_pc9821ap.c): no I/O
+   ports of its own (the interface decodes its banked task file and calls
+   ide_readb() and the others) and no IRQ of its own (both banks share one
+   line, which the interface drives from ide_board_set_intrq_callback()). The
+   interface is PIO only, so force_ata3 only makes sure nothing reports DMA. */
+void *
+ide_pc98_init(int board)
+{
+    if ((board < 0) || (board >= 2) || ide_board_claimed(board))
+        return NULL;
+
+    ide_board_init(board, -1, 0, 0, 0, 0);
+    ide_board_set_force_ata3(board, 1);
+
+    return ide_boards[board];
+}
+
+void
+ide_pc98_reset(int board)
+{
+    if ((board >= 0) && (board < 2) && (ide_boards[board] != NULL))
+        ide_board_reset(board);
+}
+
+void
+ide_pc98_close(int board)
+{
+    if ((board >= 0) && (board < 2))
+        ide_board_close(board);
+}
+
+
 /* The board of the parallel port to IDE bridge on LPT port (0-based),
    counted down from the last: no I/O ports and no IRQ, and the bridge calls
    ide_readb() and the others on it. Its master is the hard disk the user
@@ -5096,6 +5135,19 @@ ide_drive_reset(int d)
 
     if (ide_drives[d]->buffer)
         memset(ide_drives[d]->buffer, 0, 65536 * sizeof(uint16_t));
+}
+
+/* The board's INTRQ, as nIEN gates it, goes to this callback instead of the
+   PIC (NULL restores the PIC). For a controller that wires several boards'
+   INTRQs to one edge-triggered IRQ line: it must OR them itself, since the
+   PIC's edge path clears the request when any one source lowers it. */
+void
+ide_board_set_intrq_callback(int board, void (*cb)(int set, void *priv), void *priv)
+{
+    if ((board >= 0) && (board < IDE_BUS_MAX) && (ide_boards[board] != NULL)) {
+        ide_boards[board]->intrq_cb   = cb;
+        ide_boards[board]->intrq_priv = priv;
+    }
 }
 
 static void
@@ -5569,7 +5621,7 @@ mcide_close(void *priv)
 }
 
 const device_t ide_isa_device = {
-    .name          = "ISA PC/AT IDE Controller",
+    .name          = "ISA PC/AT IDE controller",
     .internal_name = "ide_isa",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -5585,7 +5637,7 @@ const device_t ide_isa_device = {
 };
 
 const device_t ide_isa_sec_device = {
-    .name          = "ISA PC/AT IDE Controller (Secondary)",
+    .name          = "ISA PC/AT IDE controller (secondary)",
     .internal_name = "ide_isa_sec",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -5601,7 +5653,7 @@ const device_t ide_isa_sec_device = {
 };
 
 const device_t ide_isa_2ch_device = {
-    .name          = "ISA PC/AT IDE Controller (Dual-Channel)",
+    .name          = "ISA PC/AT IDE controller (dual-channel)",
     .internal_name = "ide_isa_2ch",
     .flags         = DEVICE_ISA16,
     .local         = 1,
@@ -5617,7 +5669,7 @@ const device_t ide_isa_2ch_device = {
 };
 
 const device_t ide_vlb_device = {
-    .name          = "VLB IDE Controller",
+    .name          = "VLB IDE controller",
     .internal_name = "ide_vlb",
     .flags         = DEVICE_VLB,
     .local         = 2,
@@ -5633,7 +5685,7 @@ const device_t ide_vlb_device = {
 };
 
 const device_t ide_vlb_sec_device = {
-    .name          = "VLB IDE Controller (Secondary)",
+    .name          = "VLB IDE controller (secondary)",
     .internal_name = "ide_vlb_sec",
     .flags         = DEVICE_VLB,
     .local         = 2,
@@ -5649,7 +5701,7 @@ const device_t ide_vlb_sec_device = {
 };
 
 const device_t ide_vlb_2ch_device = {
-    .name          = "VLB IDE Controller (Dual-Channel)",
+    .name          = "VLB IDE controller (dual-channel)",
     .internal_name = "ide_vlb_2ch",
     .flags         = DEVICE_VLB,
     .local         = 3,
@@ -5665,7 +5717,7 @@ const device_t ide_vlb_2ch_device = {
 };
 
 const device_t ide_pci_device = {
-    .name          = "PCI IDE Controller",
+    .name          = "PCI IDE controller",
     .internal_name = "ide_pci",
     .flags         = DEVICE_PCI,
     .local         = 4,
@@ -5681,7 +5733,7 @@ const device_t ide_pci_device = {
 };
 
 const device_t ide_pci_sec_device = {
-    .name          = "PCI IDE Controller (Secondary)",
+    .name          = "PCI IDE controller (secondary)",
     .internal_name = "ide_pci_sec",
     .flags         = DEVICE_PCI,
     .local         = 4,
@@ -5697,7 +5749,7 @@ const device_t ide_pci_sec_device = {
 };
 
 const device_t ide_pci_2ch_device = {
-    .name          = "PCI IDE Controller (Dual-Channel)",
+    .name          = "PCI IDE controller (dual-channel)",
     .internal_name = "ide_pci_2ch",
     .flags         = DEVICE_PCI,
     .local         = 5,
@@ -5713,7 +5765,7 @@ const device_t ide_pci_2ch_device = {
 };
 
 const device_t mcide_device = {
-    .name          = "MCA McIDE Controller",
+    .name          = "MCA McIDE controller",
     .internal_name = "ide_mcide",
     .flags         = DEVICE_MCA,
     .local         = 1,
@@ -5785,7 +5837,7 @@ static const device_config_t ide_qua_config[] = {
 // clang-format on
 
 const device_t ide_ter_device = {
-    .name          = "Tertiary IDE Controller",
+    .name          = "Tertiary IDE controller",
     .internal_name = "ide_ter",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -5801,7 +5853,7 @@ const device_t ide_ter_device = {
 };
 
 const device_t ide_ter_pnp_device = {
-    .name          = "Tertiary IDE Controller (Plug and Play only)",
+    .name          = "Tertiary IDE controller (Plug and Play only)",
     .internal_name = "ide_ter_pnp",
     .flags         = DEVICE_ISA16,
     .local         = 1,
@@ -5817,7 +5869,7 @@ const device_t ide_ter_pnp_device = {
 };
 
 const device_t ide_qua_device = {
-    .name          = "Quaternary IDE Controller",
+    .name          = "Quaternary IDE controller",
     .internal_name = "ide_qua",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -5833,7 +5885,7 @@ const device_t ide_qua_device = {
 };
 
 const device_t ide_qua_pnp_device = {
-    .name          = "Quaternary IDE Controller (Plug and Play only)",
+    .name          = "Quaternary IDE controller (Plug and Play only)",
     .internal_name = "ide_qua_pnp",
     .flags         = DEVICE_ISA16,
     .local         = 1,
@@ -5849,7 +5901,7 @@ const device_t ide_qua_pnp_device = {
 };
 
 const device_t ide_pci_ter_qua_2ch_device = {
-    .name          = "PCI IDE Controller (Dual-Channel Tertiary/Quaternary)",
+    .name          = "PCI IDE controller (dual-channel tertiary/quaternary)",
     .internal_name = "ide_pci_ter_qua_2ch",
     .flags         = DEVICE_PCI,
     .local         = 0x0d,

@@ -41,6 +41,7 @@
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -228,15 +229,13 @@ load_global_sound(void)
     ini_section_t cat = ini_find_section(global, "Sound");
     char         *p;
 
-    p = ini_section_get_string(cat, "sound_backend", "");
-    if (p[0] == '\0')
-        sound_backend_current = sound_backend_get_default();
-    else
-        sound_backend_current = sound_backend_get_from_internal_name(p);
-
     p = ini_section_get_string(cat, "sound_output_device", "");
     strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
     sound_output_device[sizeof(sound_output_device) - 1] = '\0';
+
+    p = ini_section_get_string(cat, "sound_resampler", "");
+    strncpy(sound_resampler, p, sizeof(sound_resampler) - 1);
+    sound_resampler[sizeof(sound_resampler) - 1] = '\0';
 }
 
 static void
@@ -497,29 +496,76 @@ load_general(void)
     gdbstub_port = ini_section_get_int(cat, "gdbstub_port", 12345);
 }
 
-/* Load monitor section. */
+monitor_settings_t monitor_primary_settings;
+
+typedef struct monitor_config_t {
+    monitor_settings_t settings;
+    int id;
+    struct monitor_config_t *next;
+} monitor_config_t;
+
+static monitor_config_t *monitor_configs;
+
 static void
-load_monitor(int monitor_index)
+load_monitor(ini_section_t section, monitor_settings_t *settings)
 {
-    ini_section_t       cat;
-    char                name[512];
-    char                temp[512];
-    const char   *      p         = NULL;
-    monitor_settings_t *ms        = &monitor_settings[monitor_index];
-
-    sprintf(name, "Monitor #%i", monitor_index + 1);
-    sprintf(temp, "%i, %i, %i, %i", cx, cy, cw, ch);
-
-    cat = ini_find_section(config, name);
-
-    p = ini_section_get_string(cat, "window_coordinates", temp);
+    char fallback[64];
+    snprintf(fallback, sizeof(fallback), "%d, %d, %d, %d", cx, cy, cw, ch);
 
     if (window_remember) {
-        sscanf(p, "%i, %i, %i, %i", &ms->mon_window_x, &ms->mon_window_y,
-               &ms->mon_window_w, &ms->mon_window_h);
-        ms->mon_window_maximized = !!ini_section_get_int(cat, "window_maximized", 0);
-    } else
-        ms->mon_window_maximized = 0;
+        const char *coords = ini_section_get_string(section, "window_coordinates", fallback);
+        sscanf(coords, "%d, %d, %d, %d", &settings->mon_window_x, &settings->mon_window_y,
+               &settings->mon_window_w, &settings->mon_window_h);
+        settings->mon_window_maximized = !!ini_section_get_int(section, "window_maximized", 0);
+    }
+}
+
+monitor_settings_t *
+config_get_monitor_settings(int id)
+{
+    if (id == 0)
+        return &monitor_primary_settings;
+
+    if (config_mutex)
+        thread_wait_mutex(config_mutex);
+
+    monitor_config_t **link = &monitor_configs;
+    while (*link && (*link)->id < id)
+        link = &(*link)->next;
+
+    monitor_config_t *entry = *link;
+    if (!entry || entry->id != id) {
+        entry = calloc(1, sizeof(*entry));
+        if (!entry)
+            fatal("Unable to allocate monitor settings\n");
+        entry->id = id;
+        load_monitor(NULL, &entry->settings);
+        entry->next = *link;
+        *link = entry;
+    }
+
+    if (config_mutex)
+        thread_release_mutex(config_mutex);
+    return &entry->settings;
+}
+
+static void
+load_monitor_section(const char *name, ini_section_t section)
+{
+    static const char prefix[] = "Monitor #";
+    const char *number = name + sizeof(prefix) - 1;
+    char *end;
+
+    if (strncmp(name, prefix, sizeof(prefix) - 1))
+        return;
+    if (*number < '1' || *number > '9')
+        return;
+
+    long display = strtol(number, &end, 10);
+    if (*end || display <= 0 || display >= INT_MAX)
+        return;
+
+    load_monitor(section, config_get_monitor_settings((int) display - 1));
 }
 
 /* Load "Machine" section. */
@@ -898,6 +944,7 @@ load_video(void)
     xga_standalone_enabled           = !!ini_section_get_int(cat, "xga", 0);
     xga_active                       = xga_standalone_enabled;
     da2_standalone_enabled           = !!ini_section_get_int(cat, "da2", 0);
+    pc98_wab_enabled                = !!ini_section_get_int(cat, "pc98_wab", 0);
     show_second_monitors             = !!ini_section_get_int(cat, "show_second_monitors", 1);
     video_fullscreen_scale_maximized = !!ini_section_get_int(cat, "video_fullscreen_scale_maximized", 0);
 
@@ -907,11 +954,10 @@ load_video(void)
     vid_cga_comp_hue        = ini_section_get_int(cat, "vid_cga_comp_hue", 0);
     vid_cga_comp_saturation = ini_section_get_int(cat, "vid_cga_comp_saturation", 100);
 
-    // TODO
-    for (uint8_t i = 1; i < GFXCARD_MAX; i ++) {
-        p = ini_section_get_string(cat, "gfxcard_2", NULL);
-        if (!p)
-            p = "none";
+    for (int i = 1; i < GFXCARD_MAX; i++) {
+        char key[32];
+        snprintf(key, sizeof(key), "gfxcard_%d", i + 1);
+        p = ini_section_get_string(cat, key, "none");
         const device_t *gfx_dev = video_get_video_from_old_internal_name(p);
         if (gfx_dev == NULL)
             gfxcard[i] = config_known(video_get_video_from_internal_name(p), STRING_UNSUPPORTED_VIDEO, p);
@@ -1186,6 +1232,9 @@ load_sound(void)
         fm_driver = FM_DRV_NUKED;
     }
 
+    p          = ini_section_get_string(cat, "cms_driver", "saasound");
+    cms_legacy = !strcmp(p, "legacy");
+
     memset(sound_input_dev_name, '\0', sizeof(sound_input_dev_name));
     p = ini_section_get_string(cat, "sound_input_dev_name", "");
     if (strlen(p) > 511)
@@ -1337,6 +1386,17 @@ load_network(void)
         sprintf(temp, "net_%02i_slirp_8023_rx", c + 1);
         nc->slirp_8023_rx = (nc->net_type == NET_TYPE_SLIRP) && ini_section_get_int(cat, temp, 0);
 
+        nc->slirp_tftp_path[0] = '\0';
+        nc->slirp_bootfile[0]  = '\0';
+        if (nc->net_type == NET_TYPE_SLIRP) {
+            snprintf(temp, sizeof(temp), "net_%02i_tftp_path", c + 1);
+            p = ini_section_get_string(cat, temp, "");
+            snprintf(nc->slirp_tftp_path, sizeof(nc->slirp_tftp_path), "%s", p ? p : "");
+            snprintf(temp, sizeof(temp), "net_%02i_bootfile", c + 1);
+            p = ini_section_get_string(cat, temp, "");
+            snprintf(nc->slirp_bootfile, sizeof(nc->slirp_bootfile), "%s", p ? p : "");
+        }
+
         sprintf(temp, "net_%02i_secret", c + 1);
         p = ini_section_get_string(cat, temp, NULL);
         strncpy(nc->secret, p ? p : "", sizeof(nc->secret) - 1);
@@ -1355,6 +1415,20 @@ load_network(void)
                                               NET_LINK_100_HD | NET_LINK_100_FD |
                                               NET_LINK_1000_HD | NET_LINK_1000_FD));
     }
+}
+
+/* Whether a COM port is enabled when the config doesn't say.  COM1 and COM2
+ * are, except on a PC-98, where COM2 is a channel of an optional PC-9861K
+ * expansion board and stays off until it is enabled. */
+static int
+serial_default_enabled(int c)
+{
+    if (c == 0)
+        return 1;
+    if (c == 1)
+        return !machine_has_bus(machine, MACHINE_PC98);
+
+    return 0;
 }
 
 /* Load "Ports" section. */
@@ -1380,7 +1454,7 @@ load_ports(void)
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        com_ports[c].enabled = !!ini_section_get_int(cat, temp, (c >= 2) ? 0 : 1);
+        com_ports[c].enabled = !!ini_section_get_int(cat, temp, serial_default_enabled(c));
 
         /* Get old serial passthrough enable. */
         sprintf(temp, "serial%d_passthrough_enabled", c + 1);
@@ -3425,8 +3499,8 @@ config_load(void)
         config_log("VM config file not present or invalid!\n");
     } else {
         load_general();                 /* General */
-        for (i = 0; i < MONITORS_NUM; i++)
-            load_monitor(i);            /* Monitors */
+        load_monitor(NULL, &monitor_primary_settings);
+        ini_visit_sections(config, load_monitor_section);
         load_scan_code_mappings();      /* Scan code mappings */
         load_machine();                 /* Machine */
         load_video();                   /* Video */
@@ -3441,9 +3515,9 @@ config_load(void)
         load_other_removable_devices(); /* Other removable devices */
         load_other_peripherals();       /* Other peripherals */
         const device_t *capture_device = NULL;
-        if (machine_has_bus(machine, MACHINE_BUS_PCI) && capture_card_type != CAPTURE_CARD_NONE)
+        if ((capture_card_type != CAPTURE_CARD_NONE) && device_is_valid(capture_card_get_device(capture_card_type), machine))
             capture_device = capture_card_get_device(capture_card_type);
-        video_input_load_ini(config, machine, gfxcard[0], gfxcard[1], capture_device,
+        video_input_load_ini(config, machine, gfxcard, capture_device,
                              legacy_ffmpeg, sizeof(legacy_ffmpeg));
         tv_station_load_ini(config);
 #ifndef USE_SDL_UI
@@ -3469,6 +3543,9 @@ config_load(void)
         c = ini_find_section(config, "3dfx Voodoo Banshee");
         if (c != NULL)
             ini_rename_section(c, "3Dfx Voodoo Banshee");
+        c = ini_find_section(config, "NEC PC-9821 dual GDC + GRCG/EGC");
+        if ((c != NULL) && (ini_find_section(config, "NEC PC-9821 dual GDC + GRCG/EGC/PEGC") == NULL))
+            ini_rename_section(c, "NEC PC-9821 dual GDC + GRCG/EGC/PEGC");
 
         config_log("VM config loaded.\n\n");
     }
@@ -3600,15 +3677,18 @@ save_global_sound(void)
 {
     ini_section_t cat = ini_find_or_create_section(global, "Sound");
 
-    if (sound_backend_current == sound_backend_get_default())
-        ini_section_delete_var(cat, "sound_backend");
-    else
-        ini_section_set_string(cat, "sound_backend", sound_backend_get_internal_name(sound_backend_current));
+    /* From when there was a choice of sound backends. */
+    ini_section_delete_var(cat, "sound_backend");
 
     if (sound_output_device[0] == '\0')
         ini_section_delete_var(cat, "sound_output_device");
     else
         ini_section_set_string(cat, "sound_output_device", sound_output_device);
+
+    if (sound_resampler[0] == '\0')
+        ini_section_delete_var(cat, "sound_resampler");
+    else
+        ini_section_set_string(cat, "sound_resampler", sound_resampler);
 }
 
 static void
@@ -3913,12 +3993,11 @@ save_general(void)
 
 /* Save monitor section. */
 static void
-save_monitor(int monitor_index)
+save_monitor(int monitor_index, const monitor_settings_t *ms)
 {
     ini_section_t       cat;
     char                name[sizeof("Monitor #") + 12] = { [0] = 0 };
     char                temp[512];
-    monitor_settings_t *ms        = &monitor_settings[monitor_index];
 
     snprintf(name, sizeof(name), "Monitor #%i", monitor_index + 1);
     cat = ini_find_or_create_section(config, name);
@@ -3936,6 +4015,7 @@ save_monitor(int monitor_index)
         ini_section_delete_var(cat, "window_coordinates");
         ini_section_delete_var(cat, "window_maximized");
     }
+
 
     ini_delete_section_if_empty(config, cat);
 }
@@ -4113,12 +4193,18 @@ save_video(void)
     else
         ini_section_set_int(cat, "da2", da2_standalone_enabled);
 
-    // TODO
-    for (uint8_t i = 1; i < GFXCARD_MAX; i ++) {
-        if (gfxcard[i] == 0)
-            ini_section_delete_var(cat, "gfxcard_2");
+    if (pc98_wab_enabled == 0)
+        ini_section_delete_var(cat, "pc98_wab");
+    else
+        ini_section_set_int(cat, "pc98_wab", pc98_wab_enabled);
+
+    for (int i = 1; i < GFXCARD_MAX; i++) {
+        char key[32];
+        snprintf(key, sizeof(key), "gfxcard_%d", i + 1);
+        if (gfxcard[i] == VID_NONE)
+            ini_section_delete_var(cat, key);
         else
-            ini_section_set_string(cat, "gfxcard_2", video_get_internal_name(gfxcard[i]));
+            ini_section_set_string(cat, key, video_get_internal_name(gfxcard[i]));
     }
 
     if (show_second_monitors == 1)
@@ -4296,6 +4382,11 @@ save_sound(void)
     else
         ini_section_set_string(cat, "fm_driver", "ymfm");
 
+    if (cms_legacy)
+        ini_section_set_string(cat, "cms_driver", "legacy");
+    else
+        ini_section_delete_var(cat, "cms_driver");
+
     /* These were moved to the global configuration. */
     ini_section_delete_var(cat, "sound_backend");
     ini_section_delete_var(cat, "sound_output_device");
@@ -4401,6 +4492,18 @@ save_network(void)
         else
             ini_section_delete_var(cat, temp);
 
+        snprintf(temp, sizeof(temp), "net_%02i_tftp_path", c + 1);
+        if (nc->net_type == NET_TYPE_SLIRP && nc->slirp_tftp_path[0] != '\0')
+            ini_section_set_string(cat, temp, nc->slirp_tftp_path);
+        else
+            ini_section_delete_var(cat, temp);
+
+        snprintf(temp, sizeof(temp), "net_%02i_bootfile", c + 1);
+        if (nc->net_type == NET_TYPE_SLIRP && nc->slirp_tftp_path[0] != '\0' && nc->slirp_bootfile[0] != '\0')
+            ini_section_set_string(cat, temp, nc->slirp_bootfile);
+        else
+            ini_section_delete_var(cat, temp);
+
         sprintf(temp, "net_%02i_secret", c + 1);
         if (nc->secret[0] == '\0')
             ini_section_delete_var(cat, temp);
@@ -4443,7 +4546,7 @@ save_ports(void)
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        if (((c < 2) && com_ports[c].enabled) || ((c >= 2) && !com_ports[c].enabled))
+        if (com_ports[c].enabled == serial_default_enabled(c))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_int(cat, temp, com_ports[c].enabled);
@@ -5638,8 +5741,9 @@ config_save(void)
         thread_wait_mutex(config_mutex);
 
     save_general();                 /* General */
-    for (uint8_t i = 0; i < MONITORS_NUM; i++)
-        save_monitor(i);            /* Monitors */
+    save_monitor(0, &monitor_primary_settings);
+    for (monitor_config_t *entry = monitor_configs; entry; entry = entry->next)
+        save_monitor(entry->id, &entry->settings);
     save_scan_code_mappings();      /* Scan code mappings */
     save_machine();                 /* Machine */
     save_video();                   /* Video */

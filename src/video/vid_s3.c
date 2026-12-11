@@ -42,6 +42,8 @@
 #include <86box/vid_xga.h>
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
+#include <86box/vid_pc98_wab.h>
+#include "vid_s3_pc98.h"
 #ifdef ENABLE_S3_LOG
 #include "cpu.h"
 #endif
@@ -85,6 +87,7 @@
 #define ROM_PHOENIX_VISION868          "roms/video/s3/1-DSV3868.BIN"
 #define ROM_MIROVIDEO40SV_ERGO_968_PCI "roms/video/s3/S3_968PCI_TVP3026_miroVideo40SV_PCI_1.04.BIN"
 #define ROM_SPEA_MERCURY_P64V          "roms/video/s3/S3_968PCI_TVP3026_SPEAMecuryP64V_ver1.01.BIN"
+#define ROM_SPEA_MERCURY_P64V_RGB525   "roms/video/s3/SPEA V7-Mercury P-64V (S3 Vision968 PCI, IBM RGB525).bin"
 #define ROM_NUMBER9_9FX_771            "roms/video/s3/no9motionfx771.BIN"
 #define ROM_PHOENIX_VISION968          "roms/video/s3/1-DSV3968P.BIN"
 #define ROM_DIAMOND_STEALTH64_968      "roms/video/s3/vv_303.rom"
@@ -143,6 +146,7 @@ enum {
     S3_MIROCRYSTAL10SD_805,
     S3_SPEA_MIRAGE_P64,
     S3_SPEA_MERCURY_P64V,
+    S3_SPEA_MERCURY_P64V_RGB525,
     S3_MIROCRYSTAL20SV_964,
     S3_MIROCRYSTAL20SD_864,
     S3_PHOENIX_VISION968,
@@ -169,7 +173,9 @@ enum {
     S3_ACER_TRIO64V2,
     S3_ASUS_TRIO64V2,
     S3_ELSAWIN1K_TRIO64V,
-    S3_USE_CONFIG_BIOS
+    S3_USE_CONFIG_BIOS,
+    S3_PC9821AP2,
+    S3_PC9801_85
 };
 
 enum {
@@ -239,6 +245,7 @@ typedef enum {
     ATT49X,
     ATT498,
     BT48X,
+    BT481,
     IBM_RGB,
     S3_SDAC,
     TVP3026
@@ -292,6 +299,13 @@ typedef struct s3_t {
     int packed_mmio;
 
     uint32_t linear_base, linear_size;
+    uint32_t pc98_window_prefix;
+    struct {
+        mem_mapping_t mapping;
+        uint8_t       index;
+        uint8_t       regs[5];
+        uint8_t       io_enable;
+    } pc98_wab;
 
     uint8_t pci_regs[256];
 
@@ -463,6 +477,12 @@ typedef struct s3_t {
 
     void (*accel_start)(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_dat, void *priv);
 } s3_t;
+
+static int
+s3_is_pc98(const s3_t *s3)
+{
+    return s3->card_type == S3_PC9821AP2 || s3->card_type == S3_PC9801_85;
+}
 
 #define INT_VSY         (1 << 0)
 #define INT_GE_BSY      (1 << 1)
@@ -2815,14 +2835,14 @@ s3_hwcursor_draw(svga_t *svga, int displine)
                 if (offset >= 0) {
                     if (width == 8) {
                         if (!(dat[(xx & 4) ? 2 : 0] & 0x80))
-                            buffer32->line[displine][offset + svga->x_add] = (dat[(xx & 4) ? 3 : 1] & 0x80) ? fg : bg;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] = (dat[(xx & 4) ? 3 : 1] & 0x80) ? fg : bg;
                         else if (dat[(xx & 4) ? 3 : 1] & 0x80)
-                            buffer32->line[displine][offset + svga->x_add] ^= 0xffffff;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] ^= 0xffffff;
                     } else {
                         if (!(dat[(xx & 8) ? 2 : 0] & 0x80))
-                            buffer32->line[displine][offset + svga->x_add] = (dat[(xx & 8) ? 3 : 1] & 0x80) ? fg : bg;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] = (dat[(xx & 8) ? 3 : 1] & 0x80) ? fg : bg;
                         else if (dat[(xx & 8) ? 3 : 1] & 0x80)
-                            buffer32->line[displine][offset + svga->x_add] ^= 0xffffff;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] ^= 0xffffff;
                     }
                 }
 
@@ -2845,7 +2865,7 @@ s3_hwcursor_draw(svga_t *svga, int displine)
                 for (xx = 0; xx < 16; xx++) {
                     if (offset >= 0) {
                         if (dat[0] & 0x8000)
-                            buffer32->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
                     }
 
                     offset++;
@@ -2857,9 +2877,9 @@ s3_hwcursor_draw(svga_t *svga, int displine)
                 for (xx = 0; xx < width; xx++) {
                     if (offset >= 0) {
                         if (!(dat[0] & 0x8000))
-                            buffer32->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] = (dat[1] & 0x8000) ? fg : bg;
                         else if (dat[1] & 0x8000)
-                            buffer32->line[displine][offset + svga->x_add] ^= 0xffffff;
+                            svga->monitor->target_buffer->line[displine][offset + svga->x_add] ^= 0xffffff;
                     }
 
                     offset++;
@@ -3212,7 +3232,7 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
     if (vga_bg)
         offset--; /* the VGA display starts at the window's own origin */
 
-    p = &((uint32_t *)buffer32->line[displine])[offset + svga->x_add];
+    p = &((uint32_t *)svga->monitor->target_buffer->line[displine])[offset + svga->x_add];
 
     if ((offset + s3->streams.sec_w) > pri_w)
         x_size = (pri_w - (vga_bg ? offset : s3->streams.sec_x)) + 1;
@@ -3390,6 +3410,8 @@ s3_io_set(s3_t *s3)
 {
     const svga_t *svga = &s3->svga;
 
+    if (s3_is_pc98(s3))
+        return;
     s3_io_remove(s3);
 
     if (!(svga->miscout & 0x01))
@@ -3590,6 +3612,9 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 case ATT498:
                     att498_ramdac_out(addr, rs2, val, svga->ramdac, svga);
                     break;
+                case BT481:
+                    bt481_ramdac_out(addr, rs2, val, svga->ramdac, svga);
+                    break;
                 case BT48X:
                     rs3 = !!(svga->crtc[0x55] & 0x02);
                     bt48x_ramdac_out(addr, rs2, rs3, val, svga->ramdac, svga);
@@ -3669,9 +3694,10 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                     if (s3->elsa_eeprom)
                         nmc93cxx_eeprom_write(s3->eeprom, !!(val & 0x80), !!(val & 0x40), !!(val & 0x10));
 
-                    if ((s3->card_type == S3_PHOENIX_VISION868) || (s3->card_type == S3_PHOENIX_VISION968)) {
-                        /* The Phoenix Vision868/968 BIOSes drive the DDC lines from the
-                           General Output Port: GOP4 is SDA and GOP5 is SCL. */
+                    if ((s3->card_type == S3_PHOENIX_VISION868) || (s3->card_type == S3_PHOENIX_VISION968) || (s3->card_type == S3_SPEA_MERCURY_P64V_RGB525)) {
+                        /* The Phoenix Vision868/968 BIOSes, and the SPEA BIOS built on them,
+                           drive the DDC lines from the General Output Port: GOP4 is SDA and
+                           GOP5 is SCL. */
                         i2c_gpio_set(s3->i2c, !!(val & 0x20), !!(val & 0x10));
                     } else if (s3->card_type == S3_MIROVIDEO40SV_ERGO_968) {
                         /* The miroVIDEO 40SV drives the DDC lines from the General
@@ -3845,7 +3871,8 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                         s3_io_remove_alt(s3);
                         s3->translate = !!(val & 0x10);
                         s3_log("Translate=%02x.\n", s3->translate);
-                        s3_io_set_alt(s3);
+                        if (!s3_is_pc98(s3))
+                            s3_io_set_alt(s3);
                     }
                     break;
 
@@ -4011,6 +4038,7 @@ s3_in(uint16_t addr, void *priv)
                         return 0xfc | (i2c_gpio_get_scl(s3->i2c) << 1) | i2c_gpio_get_sda(s3->i2c);
                     case S3_PHOENIX_VISION868:
                     case S3_PHOENIX_VISION968:
+                    case S3_SPEA_MERCURY_P64V_RGB525:
                         return 0xde | (i2c_gpio_get_scl(s3->i2c) << 5) | i2c_gpio_get_sda(s3->i2c);
                     default:
                         break;
@@ -4040,6 +4068,9 @@ s3_in(uint16_t addr, void *priv)
                     break;
                 case ATT498:
                     temp = att498_ramdac_in(addr, rs2, svga->ramdac, svga);
+                    break;
+                case BT481:
+                    temp = bt481_ramdac_in(addr, rs2, svga->ramdac, svga);
                     break;
                 case BT48X:
                     if (s3->card_type == S3_METHEUS_86C928)
@@ -4407,7 +4438,11 @@ s3_recalctimings(svga_t *svga)
 
     s3_log("MiscOut=%02x, cr42=%02x.\n", (svga->miscout >> 2) & 3, svga->crtc[0x42] & 0x0f);
 
-    svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clk_sel, svga->clock_gen);
+    const double dot_clock = svga->getclock(clk_sel, svga->clock_gen);
+    /* A board may leave some clock selections unused. Keep the VGA timing
+     * fallback while a mode change selects such an input. */
+    if (dot_clock > 0.0)
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / dot_clock;
     if (s3_dclk_div2(s3))
         svga->clock *= 2.0;
 
@@ -5124,9 +5159,15 @@ s3_recalctimings(svga_t *svga)
                                 break;
                         }
                         break;
-                    case S3_86C928: /*Technically the 928 cards don't support 24bpp.*/
+                    case S3_86C928:
                         if (!svga->chain4)
                             svga->chain4 |= 0x08;
+                        if (s3->card_type == S3_PC9821AP2) {
+                            /* NEC programs the display count in bytes for the
+                             * Sierra DAC's packed 24-bit mode. */
+                            svga->hdisp /= 3;
+                            svga->dots_per_clock /= 3;
+                        }
                         break;
                     case S3_86C928PCI: /*Technically the 928 cards don't support 24bpp.*/
                         if (!svga->chain4)
@@ -5400,6 +5441,9 @@ s3_recalctimings(svga_t *svga)
     else if (svga->render == svga_render_2bpp_highres)
         svga->render = svga_render_2bpp_s3_highres;
 
+    if (s3->ramdac_type == BT481)
+        bt481_recalctimings(svga->ramdac, svga);
+
     s3_log("Hoverride = %d.\n", svga->hoverride);
 }
 
@@ -5644,11 +5688,70 @@ s3_trio64v_recalctimings(svga_t *svga)
         svga->overlay.ena = 0;
 }
 
+static uint32_t
+s3_linear_window_size(const s3_t *s3)
+{
+    static const uint32_t sizes[] = { 0x10000, 0x100000, 0x200000 };
+    unsigned size_code = s3->svga.crtc[0x58] & 3u;
+    if (size_code < 3u)
+        return sizes[size_code];
+
+    switch (s3->chip) {
+        case S3_TRIO64:
+        case S3_TRIO64V:
+        case S3_TRIO64V2:
+        case S3_86C928:
+        case S3_86C928PCI:
+            return 0x400000;
+        default:
+            return 0x800000;
+    }
+}
+
 static void
 s3_updatemapping(s3_t *s3)
 {
     svga_t *svga = &s3->svga;
     xga_t  *xga  = (xga_t *) svga->xga;
+
+    if (s3->card_type == S3_PC9801_85) {
+        const bool enabled = s3->pc98_wab.regs[3] & 1;
+        const bool linear = enabled && ((svga->crtc[0x58] & 0x10) ||
+                                       (s3->accel.advfunc_cntl & 0x10));
+        const uint32_t linear_size = s3_linear_window_size(s3);
+        /* A 64 KiB window still uses CR35/CR51 banking. */
+        if (linear && linear_size != 0x10000) {
+            s3->linear_size = linear_size;
+            s3->linear_base = ((uint32_t) svga->crtc[0x5a] << 16) & ~(s3->linear_size - 1);
+            mem_mapping_set_addr(&s3->linear_mapping, s3->linear_base, s3->linear_size);
+            mem_mapping_disable(&svga->mapping);
+        } else {
+            mem_mapping_disable(&s3->linear_mapping);
+            if (enabled) {
+                svga->banked_mask = 0xffff;
+                mem_mapping_set_addr(&svga->mapping, 0xf00000, 0x10000);
+            } else
+                mem_mapping_disable(&svga->mapping);
+        }
+        svga->fb_only = linear;
+        return;
+    }
+
+    if (s3->card_type == S3_PC9821AP2) {
+        /* The NEC controller supplies the upper byte on this 86C928 board.
+         * ACCMXX sets CR59 to zero and programs CR5A and CR58 normally. */
+        const bool enabled = s3->pc98_window_prefix &&
+                             ((svga->crtc[0x58] & 0x10) || (s3->accel.advfunc_cntl & 0x10));
+        if (enabled) {
+            s3->linear_size = s3_linear_window_size(s3);
+            s3->linear_base = s3->pc98_window_prefix | ((uint32_t) svga->crtc[0x5a] << 16);
+            s3->linear_base &= ~(s3->linear_size - 1);
+            mem_mapping_set_addr(&s3->linear_mapping, s3->linear_base, s3->linear_size);
+        } else if (s3->linear_mapping.enable)
+            mem_mapping_disable(&s3->linear_mapping);
+        svga->fb_only = enabled;
+        return;
+    }
 
     if (s3->pci && !(s3->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
         mem_mapping_disable(&svga->mapping);
@@ -5711,34 +5814,7 @@ s3_updatemapping(s3_t *s3)
             /*Linear framebuffer*/
             mem_mapping_disable(&svga->mapping);
 
-            switch (svga->crtc[0x58] & 0x03) {
-                case 0: /*64k*/
-                    s3->linear_size = 0x10000;
-                    break;
-                case 1: /*1mb*/
-                    s3->linear_size = 0x100000;
-                    break;
-                case 2: /*2mb*/
-                    s3->linear_size = 0x200000;
-                    break;
-                case 3: /*8mb*/
-                    switch (s3->chip) { /* Not on video cards that don't support 4MB*/
-                        case S3_TRIO64:
-                        case S3_TRIO64V:
-                        case S3_TRIO64V2:
-                        case S3_86C928:
-                        case S3_86C928PCI:
-                            s3->linear_size = 0x400000;
-                            break;
-                        default:
-                            s3->linear_size = 0x800000;
-                            break;
-                    }
-                    break;
-
-                default:
-                    break;
-            }
+            s3->linear_size = s3_linear_window_size(s3);
             s3->linear_base &= ~(s3->linear_size - 1);
             s3_log("First LinearBase update=%x, size=%x, mmio1=%02x, mmio2=%02x, mapenable=%x.\n", s3->linear_base, s3->linear_size, svga->crtc[0x53] & 0x10, s3->accel.advfunc_cntl & 0x20, svga->mapping.enable);
             if ((s3->linear_base == 0xa0000) || (s3->linear_size == 0x10000)) {
@@ -6039,51 +6115,27 @@ s3_accel_in(uint16_t port, void *priv)
                 if (!s3->blitter_busy)
                     wake_fifo_thread(s3);
 
-                if (!FIFO_EMPTY || s3->force_busy)
-                    temp |= 0x02; /*Hardware busy*/
+                if (!FIFO_EMPTY)
+                    temp |= 0x02; /* Hardware busy */
                 else
-                    temp |= 0x04; /*FIFO empty*/
-
-                s3->force_busy = 0;
+                    temp |= 0x04; /* FIFO empty */
 
                 if (s3->chip >= S3_VISION964) {
                     if (FIFO_FULL)
                         temp |= 0xf8; /*FIFO full*/
                 }
-
-                if (s3->data_available) {
-                    temp |= 0x01; /*Read Data available*/
-                    s3->data_available = 0;
-                }
             } else {
-                if (s3->force_busy)
-                    temp |= 0x02; /*Hardware busy*/
-                else {
-                    switch (s3->accel.cmd >> 13) { /*Some drivers may not set FIFO on but may still turn FIFO empty bits on!*/
-                        case 0:
-                        case 1:
-                            temp |= 0x04;
-                            break;
-                        case 2:
-                        case 6:
-                        case 7:
-                            if (s3->accel.cmd & 0x100) {
-                                if (s3->accel.sy < 0)
-                                    temp |= 0x04;
-                            } else
-                                temp |= 0x04;
-                            break;
-
-                        default:
-                            break;
-                    }
-                }
-
+                /* Synchronous command writes leave no entries in the FIFO,
+                 * even while the engine waits for host transfer data. */
+                temp |= 0x04;
+            }
+            if (s3->force_busy) {
+                temp |= 0x02;
                 s3->force_busy = 0;
-                if (s3->data_available) {
-                    temp |= 0x01; /*Read Data available*/
-                    s3->data_available = 0;
-                }
+            }
+            if (s3->data_available) {
+                temp |= 0x01;
+                s3->data_available = 0;
             }
             s3_log("Read port=%04x, val=%02x.\n", port, temp);
             return temp;
@@ -10939,8 +10991,6 @@ static int vram_sizes[] = {
 static void
 s3_disable_handlers(s3_t *s3)
 {
-    s3_t *reset_state = s3->reset_state;
-
     if (s3->pci)
         s3_io_remove(s3);
 
@@ -10952,13 +11002,13 @@ s3_disable_handlers(s3_t *s3)
         mem_mapping_disable(&s3->bios_rom.mapping);
 
     /* Save all the mappings and the timers because they are part of linked lists. */
-    reset_state->linear_mapping   = s3->linear_mapping;
-    reset_state->mmio_mapping     = s3->mmio_mapping;
-    reset_state->new_mmio_mapping = s3->new_mmio_mapping;
-    reset_state->svga.mapping     = s3->svga.mapping;
-    reset_state->bios_rom.mapping = s3->bios_rom.mapping;
+    s3->reset_state->linear_mapping   = s3->linear_mapping;
+    s3->reset_state->mmio_mapping     = s3->mmio_mapping;
+    s3->reset_state->new_mmio_mapping = s3->new_mmio_mapping;
+    s3->reset_state->svga.mapping     = s3->svga.mapping;
+    s3->reset_state->bios_rom.mapping = s3->bios_rom.mapping;
 
-    reset_state->svga.timer       = s3->svga.timer;
+    s3->reset_state->svga.timer       = s3->svga.timer;
 
     memset(s3->svga.vram, 0x00, s3->svga.vram_max + 8);
     memset(s3->svga.changedvram, 0x00, (s3->svga.vram_max >> 12) + 1);
@@ -10985,11 +11035,159 @@ s3_reset(void *priv)
         s3->fifo_read_idx = 0;
         s3->fifo_write_idx = 0;
         if (s3->pci)
-            reset_state->pci_slot = s3->pci_slot;
+            s3->reset_state->pci_slot = s3->pci_slot;
 
-        *s3 = *reset_state;
+        *s3 = *s3->reset_state;
     } else
         s3_log("NULL reset.\n");
+}
+
+/* XFree86 3.3.6, XF98_NECS3 _necportconvert(): VGA registers start
+ * at 1B0h, and each 8514 register pair occupies a four-byte slot. */
+static uint16_t
+pc98_accel_port(unsigned off)
+{
+    unsigned slot = off & ~3u;
+    if ((slot >= 0x240 && slot <= 0x248) ||
+        (slot >= 0x280 && slot <= 0x2bc) || slot == 0x2e0)
+        return (uint16_t) (((slot - 0x200 + 2) << 8) | (0xe8 + (off & 3)));
+    return 0;
+}
+
+static uint8_t
+pc98_s3_readb(uint32_t addr, void *priv)
+{
+    s3_t *s3 = priv;
+    unsigned off = addr & 0xfff;
+    if (s3->card_type == S3_PC9801_85) {
+        if (off == 2)
+            return s3->pc98_wab.io_enable;
+        if (!s3->pc98_wab.io_enable)
+            return 0xff;
+    }
+    if (off >= 0x1b0 && off <= 0x1df)
+        return s3_in(off + 0x200, priv);
+    uint16_t port = pc98_accel_port(off);
+    return port ? s3_accel_in(port, priv) : 0xff;
+}
+
+static void
+pc98_s3_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    s3_t *s3 = priv;
+    unsigned off = addr & 0xfff;
+    if (s3->card_type == S3_PC9801_85) {
+        if (off == 2) {
+            s3->pc98_wab.io_enable = val & 1;
+            return;
+        }
+        if (!s3->pc98_wab.io_enable)
+            return;
+    }
+    /* NEC's ACCMXX driver streams host pixels through the upper half of
+     * the aperture, in addition to the PIX_TRANS register at 02E0h. */
+    if (off >= 0x800) {
+        s3_accel_write(off, val, priv);
+    } else if (off >= 0x1b0 && off <= 0x1df) {
+        s3_out(off + 0x200, val, s3);
+        /* Generic VGA GC6 writes can re-enable the ISA banked aperture. */
+        if (s3->card_type == S3_PC9821AP2 && s3->svga.mapping.enable)
+            mem_mapping_disable(&s3->svga.mapping);
+        else if (s3->card_type == S3_PC9801_85)
+            s3_updatemapping(s3);
+    } else {
+        uint16_t port = pc98_accel_port(off);
+        if (port)
+            s3_accel_out(port, val, priv);
+    }
+}
+
+static uint16_t
+pc98_s3_readw(uint32_t addr, void *priv)
+{
+    s3_t *s3 = priv;
+    if (s3->card_type == S3_PC9801_85 && !s3->pc98_wab.io_enable && (addr & 0xfff) != 2)
+        return 0xffff;
+
+    if ((addr & 0xfff) == 0x2e0)
+        return s3_accel_in_w(0xe2e8, priv);
+    uint16_t low = pc98_s3_readb(addr, priv);
+    return low | ((uint16_t) pc98_s3_readb(addr + 1, priv) << 8);
+}
+
+static void
+pc98_s3_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    s3_t *s3 = priv;
+    if (s3->card_type == S3_PC9801_85 && !s3->pc98_wab.io_enable && (addr & 0xfff) != 2)
+        return;
+
+    unsigned off = addr & 0xfff;
+    if (off >= 0x800)
+        s3_accel_write_w(off, val, priv);
+    else if (off == 0x298 || off == 0x29c || off == 0x2b0 || off == 0x2e0)
+        s3_accel_out_w(pc98_accel_port(off), val, priv);
+    else {
+        pc98_s3_writeb(addr, (uint8_t) val, priv);
+        pc98_s3_writeb(addr + 1, val >> 8, priv);
+    }
+}
+
+static uint32_t
+pc98_s3_readl(uint32_t addr, void *priv)
+{
+    s3_t *s3 = priv;
+    if (s3->card_type == S3_PC9801_85 && !s3->pc98_wab.io_enable && (addr & 0xfff) != 2)
+        return 0xffffffff;
+
+    if ((addr & 0xfff) == 0x2e0)
+        return s3_accel_in_l(0xe2e8, priv);
+    uint32_t low = pc98_s3_readw(addr, priv);
+    return low | ((uint32_t) pc98_s3_readw(addr + 2, priv) << 16);
+}
+
+static void
+pc98_s3_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    s3_t *s3 = priv;
+    if (s3->card_type == S3_PC9801_85 && !s3->pc98_wab.io_enable && (addr & 0xfff) != 2)
+        return;
+
+    unsigned off = addr & 0xfff;
+    if (off >= 0x800)
+        s3_accel_write_l(off, val, priv);
+    else if (off == 0x2e0 || off == 0x2b0)
+        s3_accel_out_l(pc98_accel_port(off), val, priv);
+    else {
+        pc98_s3_writew(addr, (uint16_t) val, priv);
+        pc98_s3_writew(addr + 2, val >> 16, priv);
+    }
+}
+
+void
+s3_pc98_init_window(void *gpu, mem_mapping_t *map)
+{
+    mem_mapping_add(map, 0, 0, pc98_s3_readb, pc98_s3_readw, pc98_s3_readl,
+                    pc98_s3_writeb, pc98_s3_writew, pc98_s3_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, gpu);
+}
+
+void
+s3_pc98_set_window_prefix(void *gpu, uint32_t prefix)
+{
+    s3_t *s3 = gpu;
+    if (s3->pc98_window_prefix == prefix)
+        return;
+
+    s3->pc98_window_prefix = prefix;
+    s3_updatemapping(s3);
+}
+
+void
+s3_pc98_select_output(void *gpu, bool selected)
+{
+    s3_t *s3 = gpu;
+    svga_set_override(&s3->svga, !selected);
 }
 
 static uint16_t
@@ -11031,380 +11229,390 @@ s3_init(const device_t *info)
                                 0x0000000000000000ULL;
 
     switch (s3->card_type) {
+        case S3_PC9821AP2:
+        case S3_PC9801_85:
+            bios_fn = NULL;
+            chip    = S3_86C928;
+            break;
         case S3_ORCHID_86C911:
             bios_fn = ROM_ORCHID_86C911;
             chip    = S3_86C911;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c911);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c911, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH_VRAM_911:
             bios_fn = ROM_DIAMOND_STEALTH_VRAM_911;
             chip    = S3_86C911;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c911);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c911, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_AMI_86C924:
             bios_fn = ROM_AMI_86C924;
             chip    = S3_86C924;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c911);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c911, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH_VRAM_924:
             bios_fn = ROM_DIAMOND_STEALTH_VRAM_924;
             chip    = S3_86C924;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c911);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c911, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ORCHID_86C801:
             bios_fn = ROM_ORCHID_86C801;
             chip    = S3_86C801;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c801);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c801, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_SPEA_MIRAGE_86C801:
             bios_fn = ROM_SPEA_MIRAGE_86C801;
             chip    = S3_86C801;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c801);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c801, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_WINNER1000_805:
             bios_fn = ROM_WINNER1000_805;
             chip    = S3_86C805I;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c801);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c801, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_86C805_ONBOARD:
             bios_fn = NULL;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIGITAL_86C805:
             bios_fn = ROM_DIGITAL_86C805;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ORCHID_86C805:
             bios_fn = ROM_ORCHID_86C805;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_SPEA_MIRAGE_86C805:
             bios_fn = ROM_SPEA_MIRAGE_86C805;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROCRYSTAL8S_805:
             bios_fn = ROM_MIROCRYSTAL8S_805;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROCRYSTAL10SD_805:
             bios_fn = ROM_MIROCRYSTAL10SD_805;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_86C801:
             bios_fn = ROM_PHOENIX_86C80X;
             chip    = S3_86C801;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c801);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c801, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_86C805:
             bios_fn = ROM_PHOENIX_86C80X;
             chip    = S3_86C805;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_METHEUS_86C928:
             bios_fn = ROM_METHEUS_86C928;
             chip    = S3_86C928;
             if (info->flags & DEVICE_VLB)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+                video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c801);
+                video_inform_card(&s3->svga.timing, &timing_s3_86c801, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ELSAWIN1K_86C928:
             bios_fn = ROM_ELSAWIN1KVL_86C928;
             chip    = S3_86C928;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c805);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c805, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ELSAWIN1KPCI_86C928:
             bios_fn = ROM_ELSAWIN1KPCI_86C928;
             chip    = S3_86C928PCI;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c928pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c928pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ELSAWIN2K_86C928:
             bios_fn = ROM_ELSAWIN2K_86C928;
             chip    = S3_86C928;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c801);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c801, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_SPEA_MERCURY_LITE_PCI:
             bios_fn = ROM_SPEA_MERCURY_LITE_PCI;
             chip    = S3_86C928PCI;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_86c928pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_86c928pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROCRYSTAL20SD_864:
             bios_fn = ROM_MIROCRYSTAL20SD_864_VLB;
             chip    = S3_VISION864;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_vlb);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision864_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PARADISE_BAHAMAS64:
             bios_fn = ROM_PARADISE_BAHAMAS64;
             chip    = S3_VISION864;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision864_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision864_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_VISION864:
             bios_fn = ROM_PHOENIX_VISION864;
             chip    = S3_VISION864;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision864_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision864_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DEC_VISION864:
             bios_fn = ROM_DEC_VISION864;
             chip    = S3_VISION864;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision864_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH64_864:
             bios_fn = ROM_DIAMOND_STEALTH64_864;
             chip    = S3_VISION864;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision864_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_LEADTEK_VISION864:
             bios_fn = ROM_LEADTEK_VISION864;
             chip    = S3_VISION864;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision864_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision864_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_NUMBER9_9FX_531:
             bios_fn = ROM_NUMBER9_9FX_531;
             chip    = S3_VISION868;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision868_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision868_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_GENOA_VISION868:
             bios_fn = ROM_GENOA_VISION868;
             chip    = S3_VISION868;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision868_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision868_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROVIDEO_VISION868:
             bios_fn = ROM_MIROVIDEO_VISION868;
             chip    = S3_VISION868;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision868_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision868_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_VISION868:
             bios_fn = ROM_PHOENIX_VISION868;
             chip    = S3_VISION868;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision868_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision868_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH64_964:
             bios_fn = ROM_DIAMOND_STEALTH64_964;
             chip    = S3_VISION964;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision964_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision964_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision964_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision964_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROCRYSTAL20SV_964:
             chip = S3_VISION964;
             if (info->flags & DEVICE_PCI) {
                 bios_fn = ROM_MIROCRYSTAL20SV_964_PCI;
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision964_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision964_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             } else {
                 bios_fn = ROM_MIROCRYSTAL20SV_964_VLB;
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision964_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision964_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             }
             break;
         case S3_SPEA_86C964:
             bios_fn = ROM_SPEA_86C964;
             chip    = S3_VISION964;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision964_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision964_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH64_968:
             bios_fn = ROM_DIAMOND_STEALTH64_968;
             chip    = S3_VISION968;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_vision968_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROVIDEO40SV_ERGO_968:
             bios_fn = ROM_MIROVIDEO40SV_ERGO_968_PCI;
             chip    = S3_VISION968;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_NUMBER9_9FX_771:
             bios_fn = ROM_NUMBER9_9FX_771;
             chip    = S3_VISION968;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_VISION968:
             bios_fn = ROM_PHOENIX_VISION968;
             chip    = S3_VISION968;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ELSAWIN2KPROX_964:
             bios_fn = ROM_ELSAWIN2KPROX_964;
             chip    = S3_VISION964;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision964_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision964_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ELSAWIN2KPROX:
             bios_fn = ROM_ELSAWIN2KPROX;
             chip    = S3_VISION968;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_SPEA_MERCURY_P64V:
             bios_fn = ROM_SPEA_MERCURY_P64V;
             chip    = S3_VISION968;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_vision968_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
+            break;
+        case S3_SPEA_MERCURY_P64V_RGB525:
+            bios_fn = ROM_SPEA_MERCURY_P64V_RGB525;
+            chip    = S3_VISION968;
+            video_inform_card(&s3->svga.timing, &timing_s3_vision968_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_TRIO32:
             bios_fn = ROM_PHOENIX_TRIO32;
             chip    = S3_TRIO32;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio32_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio32_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_TRIO32_ONBOARD:
             bios_fn = NULL;
             chip    = S3_TRIO32;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio32_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio32_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH_SE:
             bios_fn = ROM_DIAMOND_STEALTH_SE;
             chip    = S3_TRIO32;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio32_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio32_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_SPEA_TRIO32:
             bios_fn = ROM_SPEA_TRIO32;
             chip    = S3_TRIO32;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio32_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio32_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_TRIO64:
             bios_fn = ROM_PHOENIX_TRIO64;
             chip    = S3_TRIO64;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_SPEA_MIRAGE_P64:
             bios_fn = ROM_SPEA_MIRAGE_P64;
             chip    = S3_TRIO64;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_TRIO64_ONBOARD:
             bios_fn = NULL;
             chip    = S3_TRIO64;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_STB_POWERGRAPH_64_VIDEO:
             bios_fn = ROM_STB_POWERGRAPH_64_VIDEO;
             chip    = S3_TRIO64V;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_TRIO64VPLUS:
             bios_fn = ROM_PHOENIX_TRIO64VPLUS;
             chip    = S3_TRIO64V;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_PHOENIX_TRIO64VPLUS_ONBOARD:
             bios_fn = NULL;
             chip    = S3_TRIO64V;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_EXPERTCOLOR_DSP3364P:
             bios_fn = ROM_EXPERTCOLOR_DSP3364P;
             chip    = S3_TRIO64;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_CARDEX_TRIO64VPLUS:
             bios_fn = ROM_CARDEX_TRIO64VPLUS;
             chip    = S3_TRIO64V;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64vp_cardex_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64vp_cardex_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_TRIO64V:
             bios_fn = ROM_DIAMOND_TRIO64V;
             chip    = S3_TRIO64V;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ELSAWIN1K_TRIO64V:
             bios_fn = ROM_ELSAWIN1K_TRIO64V;
             chip    = S3_TRIO64V;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_HERCULES_TRIO64V:
             bios_fn = ROM_HERCULES_TRIO64V;
             chip    = S3_TRIO64V;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIROMEDIA_TV:
             bios_fn = ROM_MIROMEDIA_TV;
             chip    = S3_TRIO64V;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_MIRO_TRIO64V:
             bios_fn = ROM_MIRO_TRIO64V;
             chip    = S3_TRIO64V;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH64_764:
             bios_fn = ROM_DIAMOND_STEALTH64_764;
             chip    = S3_TRIO64;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_stealth64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_stealth64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_stealth64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_stealth64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_NUMBER9_9FX:
             bios_fn = ROM_NUMBER9_9FX;
             chip    = S3_TRIO64;
             if (info->flags & DEVICE_PCI)
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             else
-                video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_vlb);
+                video_inform_card(&s3->svga.timing, &timing_s3_trio64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_TRIO64V2_DX:
             bios_fn = ROM_TRIO64V2_DX_VBE20;
             chip    = S3_TRIO64V2;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ACER_TRIO64V2:
             bios_fn = ROM_ACER_TRIO64V2;
             chip    = S3_TRIO64V2;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_ASUS_TRIO64V2:
             bios_fn = ROM_ASUS_TRIO64V2;
             chip    = S3_TRIO64V2;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_TRIO64V2_DX_ONBOARD:
             bios_fn = NULL;
             chip    = S3_TRIO64V2;
-            video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_s3_trio64_pci);
+            video_inform_card(&s3->svga.timing, &timing_s3_trio64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         default:
             free(s3);
             return NULL;
     }
 
-    vram = device_get_config_int("memory");
+    vram = s3_is_pc98(s3) ? 1 : device_get_config_int("memory");
 
     video_clamp_vram(bios_flags, &vram);
 
@@ -11428,7 +11636,7 @@ s3_init(const device_t *info)
     }
 
     s3->pci = !!(info->flags & DEVICE_PCI);
-    s3->vlb = !!(info->flags & DEVICE_VLB);
+    s3->vlb = !!(info->flags & DEVICE_VLB) || s3->card_type == S3_PC9821AP2;
 
 
     mem_mapping_add(&s3->linear_mapping, 0, 0,
@@ -11484,6 +11692,10 @@ s3_init(const device_t *info)
     mem_mapping_set_handler(&svga->mapping, s3_read, s3_readw, s3_readl, s3_write, s3_writew, s3_writel);
     mem_debug_add(s3_read, s3_write, s3_debug_ptr);
     mem_mapping_set_p(&svga->mapping, s3);
+    if (s3_is_pc98(s3)) {
+        svga->priv_parent = s3; /* Mono/color port decoding is inside the NEC window. */
+        mem_mapping_disable(&svga->mapping);
+    }
 
     svga->hwcursor.cur_ysize = 64;
 
@@ -11508,6 +11720,7 @@ s3_init(const device_t *info)
                 case S3_ELSAWIN2KPROX:
                 case S3_PHOENIX_VISION968:
                 case S3_NUMBER9_9FX_771:
+                case S3_SPEA_MERCURY_P64V_RGB525:
                     svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
                     break;
                 default:
@@ -11745,6 +11958,40 @@ s3_init(const device_t *info)
             svga->getclock    = av9194_getclock;
             break;
 
+        case S3_PC9801_85:
+            svga->decode_mask = vram_size - 1;
+            s3->id = s3->id_ext = 0x91;
+            svga->ramdac = device_add(&bt481_ramdac_device);
+            s3->ramdac_type = BT481;
+            bt481_ramdac_set_6_8(svga->ramdac, svga, 1);
+            svga->clock_gen = device_add(&ics2494m_256_device);
+            svga->getclock = ics2494_getclock;
+            svga_set_override(svga, 1);
+            break;
+
+        case S3_PC9821AP2:
+            /* XFree86 Cards98 identifies the Ap2's Sierra SC15025 and the
+             * fixed AV9194-compatible clock table. NEC's ACCMXX driver
+             * assumes eight-bit palette components on the G8PHH daughterboard. */
+            svga->decode_mask = vram_size - 1;
+            s3->id = s3->id_ext = 0x91;
+            svga->ramdac = device_add(&sc1502x_ramdac_device);
+            s3->ramdac_type = SC1502X;
+            svga->clock_gen = device_add(&av9194_device);
+            svga->getclock = av9194_getclock;
+            /* Initialize Sierra auxiliary control bit 0 using the DAC's
+             * command sequence and leave normal VGA palette access selected. */
+            (void) sc1502x_ramdac_in(0x3c7, svga->ramdac, svga);
+            for (unsigned i = 0; i < 4; i++)
+                (void) sc1502x_ramdac_in(0x3c6, svga->ramdac, svga);
+            sc1502x_ramdac_out(0x3c6, 0x10, svga->ramdac, svga);
+            sc1502x_ramdac_out(0x3c7, 0x08, svga->ramdac, svga);
+            sc1502x_ramdac_out(0x3c8, 0x01, svga->ramdac, svga);
+            sc1502x_ramdac_out(0x3c6, 0x00, svga->ramdac, svga);
+            svga_recalctimings(svga);
+            svga_set_override(svga, 1);
+            break;
+
         case S3_ELSAWIN1K_86C928:
             svga->decode_mask = (4 << 20) - 1;
             stepping          = 0x91; /*86C928D*/
@@ -11892,6 +12139,7 @@ s3_init(const device_t *info)
         case S3_PHOENIX_VISION968:
         case S3_NUMBER9_9FX_771:
         case S3_SPEA_MERCURY_P64V:
+        case S3_SPEA_MERCURY_P64V_RGB525:
         case S3_MIROVIDEO40SV_ERGO_968:
             svga->decode_mask = (8 << 20) - 1;
             s3->id            = 0xe1; /*Vision968*/
@@ -11915,7 +12163,11 @@ s3_init(const device_t *info)
                 case S3_ELSAWIN2KPROX:
                 case S3_PHOENIX_VISION968:
                 case S3_NUMBER9_9FX_771:
-                    svga->ramdac    = device_add(&ibm_rgb528_ramdac_device);
+                case S3_SPEA_MERCURY_P64V_RGB525:
+                    if (s3->card_type == S3_SPEA_MERCURY_P64V_RGB525)
+                        svga->ramdac = device_add(&ibm_rgb525_ramdac_device);
+                    else
+                        svga->ramdac = device_add(&ibm_rgb528_ramdac_device);
                     s3->ramdac_type = IBM_RGB;
                     svga->clock_gen = svga->ramdac;
                     svga->getclock  = ibm_rgb528_getclock;
@@ -12144,6 +12396,9 @@ s3_close(void *priv)
 {
     s3_t *s3 = (s3_t *) priv;
 
+    if (s3_is_pc98(s3) && s3->linear_mapping.enable)
+        mem_mapping_disable(&s3->linear_mapping);
+
     s3->fifo_thread_run = 0;
     thread_set_event(s3->wake_fifo_thread);
     thread_wait(s3->fifo_thread);
@@ -12178,6 +12433,102 @@ s3_force_redraw(void *priv)
     s3_t *s3 = (s3_t *) priv;
 
     s3->svga.fullchange = s3->svga.monitor->mon_changeframecount;
+}
+
+static void
+pc98_wab_b_update_window(s3_t *s3)
+{
+    uint8_t page = s3->pc98_wab.regs[1];
+    uint32_t base = (page & 0x80) ? 0xf80000 : 0x80000;
+
+    base |= (uint32_t) (page & 0x7f) << 12;
+    if (s3->pc98_wab.regs[3] & 1)
+        mem_mapping_set_addr(&s3->pc98_wab.mapping, base, 0x1000);
+    else
+        mem_mapping_disable(&s3->pc98_wab.mapping);
+    s3_updatemapping(s3);
+}
+
+static void
+pc98_wab_b_select_output(s3_t *s3, int selected)
+{
+    video_set_override(selected);
+    svga_set_override(&s3->svga, !selected);
+    video_force_resize_set_monitor(1, s3->svga.monitor);
+}
+
+static uint8_t
+pc98_wab_b_in(uint16_t port, void *priv)
+{
+    s3_t *s3 = priv;
+
+    if (port == 0xfa2)
+        return s3->pc98_wab.index;
+    if (s3->pc98_wab.index == 0)
+        return 0x20;
+    return s3->pc98_wab.index < sizeof(s3->pc98_wab.regs) ?
+           s3->pc98_wab.regs[s3->pc98_wab.index] : 0xff;
+}
+
+static void
+pc98_wab_b_out(uint16_t port, uint8_t val, void *priv)
+{
+    s3_t *s3 = priv;
+
+    if (port == 0xfa2) {
+        s3->pc98_wab.index = val;
+        return;
+    }
+    switch (s3->pc98_wab.index) {
+        case 1:
+        case 2:
+            s3->pc98_wab.regs[s3->pc98_wab.index] = val;
+            pc98_wab_b_update_window(s3);
+            break;
+        case 3:
+            s3->pc98_wab.regs[3] = val & 3;
+            pc98_wab_b_update_window(s3);
+            pc98_wab_b_select_output(s3, !!(val & 2));
+            break;
+        default:
+            break;
+    }
+}
+
+static void
+pc98_wab_b_reset(void *priv)
+{
+    s3_t *s3 = priv;
+
+    mem_mapping_disable(&s3->pc98_wab.mapping);
+    s3->reset_state->pc98_wab.mapping = s3->pc98_wab.mapping;
+    s3_reset(s3);
+    pc98_wab_b_update_window(s3);
+    pc98_wab_b_select_output(s3, 0);
+}
+
+static void *
+pc98_wab_b_init(const device_t *info)
+{
+    s3_t *s3 = s3_init(info);
+
+    s3_pc98_init_window(s3, &s3->pc98_wab.mapping);
+    /* Register 2 reads FFh in the board's DOS register capture. */
+    s3->pc98_wab.regs[2] = 0xff;
+    io_sethandler(0xfa2, 2, pc98_wab_b_in, NULL, NULL, pc98_wab_b_out, NULL, NULL, s3);
+    pc98_wab_b_select_output(s3, 0);
+    *s3->reset_state = *s3;
+    return s3;
+}
+
+static void
+pc98_wab_b_close(void *priv)
+{
+    s3_t *s3 = priv;
+
+    io_removehandler(0xfa2, 2, pc98_wab_b_in, NULL, NULL, pc98_wab_b_out, NULL, NULL, s3);
+    mem_mapping_disable(&s3->pc98_wab.mapping);
+    s3_close(s3);
 }
 
 // clang-format off
@@ -13478,6 +13829,16 @@ static const device_config_t s3_vision968_pci_config[] = {
                 .flags         = BIOS_LIMIT_MAX_MEMORY | (4 << 8),
                 .files         = { ROM_SPEA_MERCURY_P64V, "" }
             },
+            {
+                .name          = "SPEA V7-Mercury P-64V (IBM RGB525)",
+                .internal_name = "spea_mercury64p_rgb525_pci",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = S3_SPEA_MERCURY_P64V_RGB525,
+                .size          = 32768,
+                .flags         = BIOS_LIMIT_MAX_MEMORY | (4 << 8),
+                .files         = { ROM_SPEA_MERCURY_P64V_RGB525, "" }
+            },
             { .files_no = 0 }
         },
     },
@@ -13829,6 +14190,32 @@ const device_t s3_86c928_isa_device = {
     .speed_changed = s3_speed_changed,
     .force_redraw  = s3_force_redraw,
     .config        = s3_86c928_isa_config
+};
+
+const device_t pc98_wab_b_device = {
+    .name          = "NEC Window Accelerator Board B (PC-9801-85)",
+    .internal_name = "pc98_wab_b",
+    .flags         = DEVICE_CBUS,
+    .local         = S3_PC9801_85,
+    .init          = pc98_wab_b_init,
+    .close         = pc98_wab_b_close,
+    .reset         = pc98_wab_b_reset,
+    .available     = NULL,
+    .speed_changed = s3_speed_changed,
+    .force_redraw  = s3_force_redraw,
+    .config        = NULL
+};
+
+const device_t s3_pc9821ap2_device = {
+    .name          = "NEC PC-9821Ap2 G8PHH S3 daughterboard (86C928)",
+    .internal_name = "s3_pc9821ap2",
+    .flags         = DEVICE_ONBOARD,
+    .local         = S3_PC9821AP2,
+    .init          = s3_init,
+    .close         = s3_close,
+    .reset         = s3_reset,
+    .speed_changed = s3_speed_changed,
+    .force_redraw  = s3_force_redraw
 };
 
 const device_t s3_86c928_vlb_device = {

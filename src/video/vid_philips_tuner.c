@@ -1,15 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Philips FI1216 MK2 (1997-03-13) and FM1236 (1997-02-03) tuner modules.
+/* Philips FI1216 MK2 (1997-03-13), FM1236 (1997-02-03) and FI1236 MK2 tuner modules.
  * The guest programs the PLL over I2C. The VM's virtual TV stations (tv_station.h)
  * broadcast in the RF system of the VM's video standard; with none set up the VM
  * video input is the one station, on the RF channel set in the VM's video input
  * settings (video_input_rf_channel). The tuner receives the station nearest its
  * PLL frequency and switches its card's video input consumer to it.
- * The FI1216 receives B/G/H and the FM1236 M/N. The Bt8xx boards' generic tuner
- * (PHILIPS_TUNER_AUTO) stands for the region's model and receives every system.
+ * The FI1216 receives B/G/H and the FM1236 M/N. The FI1236 MK2 (1996-03-19)
+ * receives M/N with the FM1236's TV programming: the same address byte, divider
+ * (N = 16 * (fRF + fIF), picture IF 45.75 MHz), control byte, band ports P7, P5
+ * and P4 and status byte (FI1236MK2 datasheet, pp. 2, 12-14). It has no FM
+ * radio and no power-down port: P0-P2 are plain outputs, read back as I0-I2.
+ * The Bt8xx boards' generic tuner (PHILIPS_TUNER_AUTO) stands for the region's
+ * model and receives every system.
  * The FM1236 also receives FM radio (port P2 set, low band, 10.7 MHz IF): the
  * VM's virtual FM stations (fm_radio.h). So does the generic tuner when its card
- * fits an FM model (the Bt8xx boards: their tuner ID strap names one). In FM mode the ADC reads the field
+ * fits an FM model (the Bt8xx boards: their tuner ID strap or EEPROM names one). In FM mode the ADC reads the field
  * strength with port P0 clear and the AFC with P0 set, as 3dfx VPXTuner.dll
  * expects (SetRadioFreq, GetRadioSignalStrength). */
 #include <stdint.h>
@@ -110,6 +115,7 @@ philips_tuner_receives(const philips_tuner_t *tuner, const philips_tuner_station
         case PHILIPS_TUNER_FI1216:
             return station->system == TUNER_SYSTEM_BG;
         case PHILIPS_TUNER_FM1236:
+        case PHILIPS_TUNER_FI1236:
             return station->system == TUNER_SYSTEM_MN;
         default:
             return true;
@@ -117,7 +123,7 @@ philips_tuner_receives(const philips_tuner_t *tuner, const philips_tuner_station
 }
 
 /* Picture IF: 45.75 MHz for M/N (58.75 MHz on Japanese tuners), 38.9 MHz in
-   Europe, 33.95 MHz for L'. The FM1236 keeps its US IF in Japan. */
+   Europe, 33.95 MHz for L'. The FM1236 and FI1236 keep their US IF in Japan. */
 static int
 philips_tuner_picture_if(const philips_tuner_t *tuner, const philips_tuner_station_t *station)
 {
@@ -153,7 +159,7 @@ philips_tuner_band_receives(unsigned band, const philips_tuner_station_t *statio
     }
 }
 
-/* The FI1216/FM1236 band outputs are P7, P5 and P4. */
+/* The FI1216/FM1236/FI1236 band outputs are P7, P5 and P4. */
 static unsigned
 philips_tuner_band(const philips_tuner_t *tuner)
 {
@@ -310,8 +316,11 @@ philips_tuner_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
             if (!(tuner->ports & 1))
                 status |= signal; /* field strength */
             else if (signal) {
-                /* AFC: five steps of 62.5 kHz, centered at code 2. */
-                int afc = (fm_radio_receiver_offset(rx) + 156250) / 62500;
+                /* AFC: five steps of 62.5 kHz, centered at code 2, high
+                   when tuned below the station: AVerMedia's averapi.dll
+                   scans upwards for 3/2 then 1/0 (PCTV Radio takes either
+                   way). */
+                int afc = (156250 - fm_radio_receiver_offset(rx)) / 62500;
                 status |= afc < 0 ? 0 : afc > 4 ? 4 : afc;
             }
         }
