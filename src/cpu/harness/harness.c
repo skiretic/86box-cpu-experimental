@@ -472,6 +472,8 @@ static char machine_cpu_name[32] = "600";
 static int  machine_fpu_type     = -1;
 static int  machine_dbg486       = 0;
 static int  machine_ram_kb       = HARNESS_RAM_KB;
+/* --ne0: every run starts with CR0.NE clear */
+static int  machine_ne0          = 0;
 
 harness_model_t harness_model;
 
@@ -908,15 +910,16 @@ load_case(const harness_case_t *c, int with_code)
     cpu_state.flags    = (c->eflags & 0x0cd5) | 0x0002;
     cpu_state.eflags   = 0;
 
-    /* PE, and NE so an unmasked x87 exception is #MF through the IDT.
-       With NE clear it is FERR# and IRQ13 (harness_irq13). CD and NW, set
-       by reset, cleared: the dynarec loop interprets every block while CD
-       is set and would never run compiled code. ET as reset sets it; MP, EM, TS,
-       WP, AM and PG clear. The whole register is set, not merged: a case
-       that writes CR0 must not hand its bits to the next run. The cache
-       flag and the wait states follow CD as they do after a MOV CR0. A
-       386 has no NE: it keeps only what a MOV CR0 would keep. */
-    cr0 = cpu_cr0_write_value(0x00000031);
+    /* PE, and NE so an unmasked x87 exception is #MF through the IDT,
+       unless --ne0 asks for NE clear: then it is FERR# and IRQ13
+       (harness_irq13). CD and NW, set by reset, cleared: the dynarec
+       loop interprets every block while CD is set and would never run
+       compiled code. ET as reset sets it; MP, EM, TS, WP, AM and PG
+       clear. The whole register is set, not merged: a case that writes
+       CR0 must not hand its bits to the next run. The cache flag and the
+       wait states follow CD as they do after a MOV CR0. A 386 has no NE:
+       it keeps only what a MOV CR0 would keep. */
+    cr0 = cpu_cr0_write_value(machine_ne0 ? 0x00000011 : 0x00000031);
     /* CR2, the debug registers and the MSRs as reset left them, before the
        cache-as-RAM state below is worked out from the MTRRs. The armed
        breakpoint flag follows DR7. */
@@ -1799,6 +1802,8 @@ usage(void)
             "  --fpu-type <n>       fpu_type forced to n (cpu.h's FPU_ order, default the CPU's own\n"
             "                       FPU, else the last coprocessor its table entry lists)\n"
             "  --dbg486             the 486 debug registers option on\n"
+            "  --ne0                every run starts with CR0.NE clear: an unmasked x87 exception\n"
+            "                       is FERR# and IRQ 13, whose handler asserts IGNNE#\n"
             "  --rom                a 64 KB ROM window at e0000h (external bus, ROM wait states,\n"
             "                       read-only); a hex body's \"@<phys>\" pages there fill it\n"
             "  --mca                the machine has an MCA bus (no ROM prefetch multiply)\n"
@@ -2497,6 +2502,8 @@ main(int argc, char **argv)
             machine_fpu_type = (int) v;
         } else if (!strcmp(argv[i], "--dbg486")) {
             machine_dbg486 = 1;
+        } else if (!strcmp(argv[i], "--ne0")) {
+            machine_ne0 = 1;
         } else if (!strcmp(argv[i], "--rom")) {
             harness_rom = 1;
         } else if (!strcmp(argv[i], "--mca")) {
