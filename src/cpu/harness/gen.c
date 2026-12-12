@@ -152,6 +152,17 @@ modrm_rm(emit_t *e, int reg, int rm_is_mem, int rm_reg)
         modrm_reg(e, reg, rm_reg);
 }
 
+/* The arguments of a call are evaluated in no fixed order (C11 6.5.2.2 p10)
+   and several of them draw from the generator: drawn here left to right, so
+   a seed gives the same case whatever compiler built the harness. */
+#define modrm_rm(e, a, b, c)           \
+    do {                               \
+        int a_ = (a);                  \
+        int b_ = (b);                  \
+        int c_ = (c);                  \
+        (modrm_rm)((e), a_, b_, c_);   \
+    } while (0)
+
 /* ---- templates ------------------------------------------------------- */
 
 static void
@@ -260,7 +271,11 @@ gen_mov(emit_t *e)
             break;
         case 4: /* movzx / movsx r32, r/m8 or r/m16 */
             e8(e, 0x0f);
-            e8(e, (chance(50) ? 0xb6 : 0xbe) | (chance(50) ? 1 : 0));
+            {
+                int op_ = chance(50) ? 0xb6 : 0xbe;
+
+                e8(e, op_ | (chance(50) ? 1 : 0));
+            }
             modrm_rm(e, dest_reg(e), chance(50), src_reg());
             break;
         case 5: /* xchg r, r/m */
@@ -416,7 +431,11 @@ gen_flags(emit_t *e, uint32_t classes)
         }
         case 3: /* inc / dec */
             if (chance(50))
-                e8(e, (chance(50) ? 0x40 : 0x48) + dest_reg(e));
+                {
+                    int op_ = chance(50) ? 0x40 : 0x48;
+
+                    e8(e, op_ + dest_reg(e));
+                }
             else {
                 int size = rnd_below(3);
                 if (size == 1)
@@ -683,7 +702,11 @@ gen_x87(emit_t *e)
         case 17: /* fldcw from a word written just before, exceptions masked 7 times in 8 */
             {
                 int8_t   d  = (int8_t) ((int) rnd_below(0xf8) - 0x80);
-                uint16_t cw = (chance(87) ? 0x3f : rnd_below(0x40)) | (rnd_below(4) << 8) | (rnd_below(4) << 10) | (chance(50) ? 0x1000 : 0);
+                uint16_t cw = chance(87) ? 0x3f : rnd_below(0x40);
+
+                cw |= rnd_below(4) << 8;
+                cw |= rnd_below(4) << 10;
+                cw |= chance(50) ? 0x1000 : 0;
                 e8(e, 0x66); e8(e, 0xc7); e8(e, 0x43); e8(e, d); e16(e, cw); /* mov word [ebx+d], cw */
                 e8(e, 0xd9); e8(e, 0x6b); e8(e, d);                           /* fldcw [ebx+d] */
             }
@@ -883,10 +906,18 @@ rnd_double(void)
         case 8: return NAN;
         case 9: return 4.9406564584124654e-324; /* denormal */
         case 10: return 0.5 + rnd_below(1000) / 7.0;
-        case 11: return ldexp((double) rnd(), (int) rnd_below(200) - 100);
+        case 11: {
+            double m_ = (double) rnd();
+
+            return ldexp(m_, (int) rnd_below(200) - 100);
+        }
         case 12: return 3.14159265358979323846;
         case 13: return 1e300 * (chance(50) ? 1.0 : -1.0);
-        default: return (double) rnd() / (double) (rnd() | 1);
+        default: {
+            double n_ = (double) rnd();
+
+            return n_ / (double) (rnd() | 1);
+        }
     }
 }
 
@@ -950,7 +981,12 @@ harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes)
     c->regs[7] = HARNESS_DATA + 0x800 + rnd_below(0x400);
     c->eflags  = (rnd() & 0x0cd5) | 2;
 
-    c->npxc = chance(60) ? 0x037f : (0x003f | (rnd_below(4) << 8) | (rnd_below(4) << 10));
+    if (chance(60))
+        c->npxc = 0x037f;
+    else {
+        c->npxc = 0x003f | (rnd_below(4) << 8);
+        c->npxc |= rnd_below(4) << 10;
+    }
     c->top  = rnd_below(8);
     for (int i = 0; i < 8; i++) {
         if (chance(30)) {
@@ -960,7 +996,8 @@ harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes)
             c->tag[i] = 1; /* valid */
             c->st[i]  = rnd_double();
         }
-        c->mm[i] = ((uint64_t) rnd() << 32) | rnd();
+        c->mm[i] = (uint64_t) rnd() << 32;
+        c->mm[i] |= rnd();
     }
     for (int i = 0; i < HARNESS_PAGE; i++)
         c->data[i] = rnd();
