@@ -1307,6 +1307,12 @@ dump_state(const harness_state_t *s)
         printf("    stores outside the data page: %u page(s), first at %08x, hash %016" PRIx64 "\n", s->stray_pages, s->stray_first, s->stray_hash);
     if (s->code_bytes)
         printf("    stores to the code page: %u byte(s), first at %08x, hash %016" PRIx64 "\n", s->code_bytes, s->code_first, s->code_hash);
+    /* Printed so that two builds' dumps can be compared on both pages. */
+    uint64_t data_hash = 0xcbf29ce484222325ull;
+    for (int i = 0; i < HARNESS_PAGE; i++)
+        data_hash = (data_hash ^ s->data[i]) * 0x100000001b3ull;
+    printf("    data page hash %016" PRIx64 "\n", data_hash);
+    printf("    stack page hash %016" PRIx64 "\n", s->stack_hash);
     harness_dbg_dump(&s->dbg);
 }
 
