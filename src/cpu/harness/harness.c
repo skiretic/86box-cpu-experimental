@@ -765,8 +765,8 @@ reset_machine(void)
     /* As setup had it: cpu_set() picks the opcode tables by it. */
     cpu_use_dynarec = !loop_2386;
     hard_reset_machine(0);
-    /* The 386's prefetch queue, and what the Pentium and WinChip 2 timing
-       models carry from one block to the next: no reset empties them. */
+    /* The 386's prefetch queue, and what a timing model carries from one
+       block to the next: no reset empties them. */
     prefetch_flush();
     if (codegen_timing_load)
         codegen_timing_load(NULL);
@@ -1631,6 +1631,12 @@ run_case(const harness_case_t *c)
         if (page_in_evict_list(page))
             page_remove_from_evict_list(page);
     }
+    /* What a timing model keeps from one block to the next (the K5's
+       branch prediction tags sit at the code page's addresses in every
+       case), cleared as a new process has it, so a case in a range prices
+       its blocks as it does when run alone. */
+    if (codegen_timing_load)
+        codegen_timing_load(NULL);
 
     strcpy(run_name[0], "interpreter");
     step(run_name[0]);
