@@ -1094,7 +1094,9 @@ capture(harness_state_t *s, int status)
     s->abrt = cpu_state.abrt;
     s->npxc = cpu_state.npxc;
     s->npxs = cpu_state.npxs;
-    s->top  = cpu_state.TOP;
+    /* TOP is three bits, FSW bits 11-13 (SDM vol. 1, 1999, 7.3.2.1 p. 7-12);
+       cpu_state.TOP may run past 7 and is used modulo 8. */
+    s->top  = cpu_state.TOP & 7;
     for (int i = 0; i < 8; i++) {
         s->tag[i] = cpu_state.tag[i];
         memcpy(&s->st[i], &cpu_state.ST[i], 8);
