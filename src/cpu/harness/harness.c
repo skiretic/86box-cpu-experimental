@@ -118,6 +118,7 @@ typedef struct harness_state_t {
     uint32_t code_bytes;  /* code page bytes the run left changed */
     uint32_t code_first;  /* the lowest of them */
     uint64_t code_hash;   /* over the code page as the run left it */
+    uint64_t stack_hash;  /* over the stack page as the run left it */
     harness_pg_t pg;      /* --pg, --watch: zero without them */
     uint32_t meas[1 + REC_MEAS_NR]; /* the case's measurements, not compared */
     uint8_t  data[HARNESS_PAGE];
@@ -1083,7 +1084,8 @@ capture(harness_state_t *s, int status)
     s->status = status;
     for (int i = 0; i < 8; i++)
         s->regs[i] = cpu_state.regs[i].l;
-    s->flags  = cpu_state.flags & 0x0fd5;
+    /* The arithmetic flags, TF, IF, DF, IOPL and NT: what PUSHF reads back. */
+    s->flags  = cpu_state.flags & 0x7fd5;
     s->eflags = cpu_state.eflags & ~1; /* RF is per instruction */
     for (int i = 0; i < 6; i++) {
         s->seg[i]  = segs[i]->seg;
@@ -1126,6 +1128,11 @@ capture(harness_state_t *s, int status)
     harness_pg_capture(&s->pg);
     harness_meas_capture(s->meas);
     capture_stray_pages(s);
+    /* The stack page is reloaded and not read back into the registers: a
+       push that stores the wrong value, or nothing, is seen only here. */
+    s->stack_hash = 0xcbf29ce484222325ull;
+    for (int i = 0; i < HARNESS_PAGE; i++)
+        s->stack_hash = (s->stack_hash ^ ram[HARNESS_STACK + i]) * 0x100000001b3ull;
     capture_code_page(s);
     harness_pages_capture(&s->code_bytes, &s->code_first, &s->code_hash);
 }
@@ -1266,6 +1273,8 @@ compare(const harness_state_t *a, const harness_state_t *b)
         diff("ram.pages", a->stray_pages, b->stray_pages);
     else if (a->stray_hash != b->stray_hash)
         diff("ram.hash", a->stray_hash, b->stray_hash);
+    if (a->stack_hash != b->stack_hash)
+        diff("stack.hash", a->stack_hash, b->stack_hash);
     if (a->code_bytes != b->code_bytes)
         diff("code.bytes", a->code_bytes, b->code_bytes);
     else if (a->code_hash != b->code_hash)
@@ -1308,7 +1317,7 @@ compare_silent(const harness_state_t *a, const harness_state_t *b)
         || a->top != b->top || memcmp(a->tag, b->tag, sizeof(a->tag)) || memcmp(a->st, b->st, sizeof(a->st))
         || memcmp(a->st_exp, b->st_exp, sizeof(a->st_exp)) || memcmp(a->mm, b->mm, sizeof(a->mm)) || a->ismmx != b->ismmx || a->vector != b->vector || a->tos != b->tos
         || memcmp(a->data, b->data, sizeof(a->data)) || a->stray_pages != b->stray_pages || a->stray_hash != b->stray_hash
-        || a->code_bytes != b->code_bytes || a->code_hash != b->code_hash || harness_dbg_differs(&a->dbg, &b->dbg)
+        || a->stack_hash != b->stack_hash || a->code_bytes != b->code_bytes || a->code_hash != b->code_hash || harness_dbg_differs(&a->dbg, &b->dbg)
         || harness_pg_differs(&a->pg, &b->pg);
 }
 
