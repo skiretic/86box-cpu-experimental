@@ -1437,11 +1437,117 @@ compare_silent(const harness_state_t *a, const harness_state_t *b)
         || harness_pg_differs(&a->pg, &b->pg);
 }
 
+/* --digest: FNV-1a 64 over every field compare_silent() tests, one field
+   at a time so that no struct padding enters it. The TSC is left out and
+   printed beside it. */
+static uint64_t
+digest_add(uint64_t h, const void *p, size_t n)
+{
+    const uint8_t *b = (const uint8_t *) p;
+
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ b[i]) * 0x100000001b3ull;
+    return h;
+}
+
+#define DIGEST_FIELD(h, x) h = digest_add(h, &(x), sizeof(x))
+
+static uint64_t
+digest_state(const harness_state_t *s)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+
+    DIGEST_FIELD(h, s->status);
+    DIGEST_FIELD(h, s->regs);
+    DIGEST_FIELD(h, s->flags);
+    DIGEST_FIELD(h, s->eflags);
+    DIGEST_FIELD(h, s->seg);
+    DIGEST_FIELD(h, s->base);
+    DIGEST_FIELD(h, s->pc);
+    DIGEST_FIELD(h, s->cr0_val);
+    DIGEST_FIELD(h, s->abrt);
+    DIGEST_FIELD(h, s->npxc);
+    DIGEST_FIELD(h, s->npxs);
+    DIGEST_FIELD(h, s->top);
+    DIGEST_FIELD(h, s->tag);
+    DIGEST_FIELD(h, s->st);
+    DIGEST_FIELD(h, s->st_exp);
+    DIGEST_FIELD(h, s->mm);
+    DIGEST_FIELD(h, s->ismmx);
+    DIGEST_FIELD(h, s->vector);
+    DIGEST_FIELD(h, s->tos);
+    DIGEST_FIELD(h, s->data);
+    DIGEST_FIELD(h, s->stray_pages);
+    DIGEST_FIELD(h, s->stray_hash);
+    DIGEST_FIELD(h, s->stack_hash);
+    DIGEST_FIELD(h, s->code_bytes);
+    DIGEST_FIELD(h, s->code_hash);
+    /* harness_dbg_compare()'s fields: DR4 and DR5 are not compared */
+    for (int i = 0; i < 8; i++) {
+        if ((i != 4) && (i != 5))
+            DIGEST_FIELD(h, s->dbg.dr[i]);
+    }
+    DIGEST_FIELD(h, s->dbg.cr2);
+    DIGEST_FIELD(h, s->dbg.cr4);
+    DIGEST_FIELD(h, s->dbg.trap);
+    DIGEST_FIELD(h, s->dbg.frame);
+    DIGEST_FIELD(h, s->dbg.port_reads);
+    DIGEST_FIELD(h, s->dbg.port_writes);
+    DIGEST_FIELD(h, s->dbg.flush_reads);
+    /* harness_pg_differs() compares the whole struct */
+    DIGEST_FIELD(h, s->pg.cr0_val);
+    DIGEST_FIELD(h, s->pg.cr2_val);
+    DIGEST_FIELD(h, s->pg.cr3_val);
+    DIGEST_FIELD(h, s->pg.cr4_val);
+    DIGEST_FIELD(h, s->pg.res);
+    DIGEST_FIELD(h, s->pg.watch);
+    DIGEST_FIELD(h, s->pg.dev_n);
+    DIGEST_FIELD(h, s->pg.dev_last);
+    DIGEST_FIELD(h, s->pg.dev_hash);
+    return h;
+}
+
+/* One line per case: the verdict bits run_case() returns, the run counts,
+   the interpreter run and the compiled run (state hash and TSC), the TSC of
+   the run after the compiled one, and a hash over every run in order. Two
+   builds' lines differ when any run of the case differs, whether or not
+   either build's own verdict fails. */
+static void
+digest_print(const harness_case_t *c, int v, const harness_state_t *st, int nruns, int compiled, int converged,
+             const harness_state_t *stb, int nb, int bcompiled)
+{
+    const char *end = strstr(c->label, " [");
+    int         len = end ? (int) (end - c->label) : (int) strlen(c->label);
+    uint64_t    all = 0xcbf29ce484222325ull;
+
+    for (int r = 0; r < nruns; r++) {
+        uint64_t h = digest_state(&st[r]);
+
+        DIGEST_FIELD(all, h);
+        DIGEST_FIELD(all, st[r].tsc_delta);
+    }
+    for (int r = 0; r < nb; r++) {
+        uint64_t h = digest_state(&stb[r]);
+
+        DIGEST_FIELD(all, h);
+        DIGEST_FIELD(all, stb[r].tsc_delta);
+    }
+    printf("digest %.*s v=%02x n=%d/%d c=%d/%d I=%016" PRIx64 ":%" PRIu64, len, c->label, v, nruns, nb, compiled, bcompiled,
+           digest_state(&st[0]), st[0].tsc_delta);
+    if (converged)
+        printf(" C=%016" PRIx64 ":%" PRIu64 " C2=%" PRIu64, digest_state(&st[compiled]), st[compiled].tsc_delta,
+               st[compiled + 1].tsc_delta);
+    else
+        printf(" C=- C2=-");
+    printf(" A=%016" PRIx64 "\n", all);
+}
+
 /* ---- a case ---------------------------------------------------------- */
 
 static int passes = MAX_RUNS;
 static int dump   = 0;
 static int quiet  = 0;
+static int digest = 0;
 static int truncate_to = -1; /* cut a generated body to this many bytes */
 
 /* The recompiler's blocks as a signature: every live block handed out since
@@ -1776,6 +1882,32 @@ run_case(const harness_case_t *c)
         return meter_wire->why[0] ? 1 : 0;
     }
 
+    if (digest) {
+        int v = 0;
+
+        for (int r = 1; r < nruns; r++) {
+            if (compare_silent(&st[0], &st[r]))
+                v |= 1;
+        }
+        if (!converged || (st[compiled + 1].tsc_delta != st[compiled].tsc_delta))
+            v |= 2;
+        if (nb) {
+            for (int r = 1; r < nb; r++) {
+                if (compare_silent(&stb[0], &stb[r]))
+                    v |= 1;
+            }
+            if (!bconverged || (stb[bcompiled + 1].tsc_delta != stb[bcompiled].tsc_delta))
+                v |= 2;
+        }
+        if (wrote_code || wrote_code_b)
+            v |= 4;
+        if (harness_fault)
+            v |= 8;
+        if (no_body)
+            v |= 16;
+        digest_print(c, v, st, nruns, compiled, converged, stb, nb, bcompiled);
+    }
+
     if (quiet) {
         int bad = !converged || wrote_code || harness_fault;
         for (int r = 1; r < nruns && !bad; r++)
@@ -2037,6 +2169,9 @@ usage(void)
             "                       mark pass, compile passes until one compiles nothing, compiled 2)\n"
             "  --dump               print every run's final state\n"
             "  --quiet              print only the cases with differences, and the total\n"
+            "  --digest             --quiet, and for every case one \"digest\" line: verdict bits, run\n"
+            "                       counts, the interpreter and compiled runs' state hash and TSC,\n"
+            "                       and a hash over every run (two builds compared case by case)\n"
             "  --truncate <n>       cut each generated body to n bytes (bisecting a case)\n"
             "  --verbose            core log lines to stderr\n"
             "  --list <file>        hand cases in one process: every line of the file is\n"
@@ -2749,6 +2884,9 @@ main(int argc, char **argv)
             dump = 1;
         } else if (!strcmp(argv[i], "--quiet")) {
             quiet = 1;
+        } else if (!strcmp(argv[i], "--digest")) {
+            digest = 1;
+            quiet  = 1;
         } else if (!strcmp(argv[i], "--truncate") && i + 1 < argc) {
             truncate_to = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--verbose")) {
