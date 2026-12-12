@@ -123,6 +123,18 @@ machine_pc9801bx4_init(UNUSED(const machine_t *model))
     return 0;
 }
 
+int
+machine_pc9801da_init(UNUSED(const machine_t *model))
+{
+    return 0;
+}
+
+int
+machine_pc9821xe10_init(UNUSED(const machine_t *model))
+{
+    return 0;
+}
+
 ini_t
 config_get_ini(void)
 {
