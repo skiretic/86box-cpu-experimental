@@ -62,6 +62,18 @@ typedef struct harness_page_t {
 #define SEL_DATA32 0x10
 #define SEL_CODE16 0x18
 #define SEL_DATA16 0x20
+/* --shape seg: the case's own ES, FS, GS and SS, after the four above. */
+#define SEL_SHAPE_ES 0x28
+#define SEL_SHAPE_FS 0x30
+#define SEL_SHAPE_GS 0x38
+#define SEL_SHAPE_SS 0x40
+
+/* A data segment the generator drew: expand-up, writable, DPL 0. */
+typedef struct harness_gen_seg_t {
+    uint32_t base;
+    uint32_t limit; /* the descriptor's 20-bit field */
+    int      gran;  /* G: the limit counts 4 KB units */
+} harness_gen_seg_t;
 
 typedef struct harness_case_t {
     uint32_t regs[8]; /* EAX ECX EDX EBX ESP EBP ESI EDI */
@@ -79,6 +91,20 @@ typedef struct harness_case_t {
     char     label[128]; /* what the generator drew, for the report */
     int            pages_nr;
     harness_page_t pages[HARNESS_PAGES_MAX];
+    /* What --shape added (gen.c); all zero for any other case. Last, so the
+       fields above lie as they did before --shape. */
+    struct {
+        uint32_t          shapes;
+        harness_gen_seg_t seg[4]; /* ES FS GS SS, loaded from SEL_SHAPE_* */
+        int               smc;    /* writes its code page on purpose */
+        /* --shape state: the case again with another start state, run on
+           the blocks compiled from this one */
+        const struct harness_case_t *b;
+        /* The options that draw the case again: its hex text holds neither
+           the segments nor the second state. The longest line, a 20-digit
+           seed with every class and every shape, takes 110 bytes. */
+        char replay[160];
+    } wide;
 } harness_case_t;
 
 /* What the selected CPU and FPU have, as the harness and the generator use
@@ -92,6 +118,8 @@ typedef struct harness_model_t {
     int mmx;     /* MMX */
     int x87;     /* an FPU */
     int x87_387; /* the 387's additions: FUCOM(P)(P), FPREM1, FSIN, FCOS, FSINCOS */
+    int smc;     /* --shape smc: the CPU's book states store, jump, new code */
+    int limit_walk; /* --shape seg: the CPU's book states the data segment limit fault */
 } harness_model_t;
 
 extern harness_model_t harness_model;
@@ -157,6 +185,22 @@ extern void harness_fatal(const char *msg) __attribute__((noreturn));
 extern void harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes);
 extern int  harness_gen_classes(const char *spec, uint32_t *classes);
 extern const char *harness_gen_class_names(void);
+extern int  harness_gen_shapes_parse(const char *spec, uint32_t *shapes);
+extern const char *harness_gen_shape_names(void);
+/* The shapes the next cases are drawn with (--shape), and the address the
+   body starts at, which a code-page store needs. */
+extern uint32_t harness_gen_shapes;
+extern uint32_t harness_gen_body_addr;
+
+/* --shape: what a case gets beyond its classes. Every draw for them comes
+   from a second random stream, so with none a seed gives the case it always
+   did, and with one it is that case with the shape's insertions. */
+#define GEN_SHAPE_SEG   (1 << 0) /* own ES FS GS SS, overrides, a limit walk */
+#define GEN_SHAPE_SMC   (1 << 1) /* a loop that stores into its own code */
+#define GEN_SHAPE_PAGES (1 << 2) /* two more data pages, EBX moved among them */
+#define GEN_SHAPE_STATE (1 << 3) /* a second start state on the compiled blocks */
+#define GEN_SHAPE_BRK   (1 << 4) /* JMP $+2 between instructions */
+#define GEN_SHAPE_ALL   0x1f
 
 #define GEN_ALU   (1 << 0)
 #define GEN_MOV   (1 << 1)

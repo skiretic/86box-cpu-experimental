@@ -62,6 +62,40 @@ chance(int percent)
     return (int) rnd_below(100) < percent;
 }
 
+/* The second stream: every draw --shape makes. The stock templates that a
+   shape's own templates call draw from it too, through streams_swap(). */
+static uint64_t rng2;
+
+static uint32_t
+rnd2(void)
+{
+    rng2 ^= rng2 << 13;
+    rng2 ^= rng2 >> 7;
+    rng2 ^= rng2 << 17;
+    return (uint32_t) (rng2 >> 11);
+}
+
+static uint32_t
+rnd2_below(uint32_t n)
+{
+    return rnd2() % n;
+}
+
+static int
+chance2(int percent)
+{
+    return (int) rnd2_below(100) < percent;
+}
+
+static void
+streams_swap(void)
+{
+    uint64_t t = rng;
+
+    rng  = rng2;
+    rng2 = t;
+}
+
 /* ---- emit ------------------------------------------------------------ */
 
 typedef struct emit_t {
@@ -162,6 +196,40 @@ modrm_rm(emit_t *e, int reg, int rm_is_mem, int rm_reg)
         int c_ = (c);                  \
         (modrm_rm)((e), a_, b_, c_);   \
     } while (0)
+
+/* ---- shape state ------------------------------------------------------ */
+
+uint32_t harness_gen_shapes;
+uint32_t harness_gen_body_addr = HARNESS_CODE;
+
+#define SEG_ES 0
+#define SEG_FS 1
+#define SEG_GS 2
+#define SEG_SS 3
+
+static const uint8_t seg_prefix[4] = { 0x26, 0x64, 0x65, 0x36 };
+
+static harness_case_t *gcase;  /* the case being drawn */
+static uint32_t        shapes; /* what it is drawn with */
+static int             shape_depth; /* in a shape's own template: no insertions */
+static int             walk_seg;    /* the segment of the limit walk, or -1 */
+
+/* The base of segment s as the case loads it (0 without --shape seg). */
+static uint32_t
+seg_base(int s)
+{
+    return gcase->wide.seg[s].base;
+}
+
+/* A segment override for an instruction's memory operand, or -1: never the
+   walk's segment, whose limit is set for the walk alone. */
+static int
+override_seg(void)
+{
+    int s = rnd2_below(4);
+
+    return (s == walk_seg) ? -1 : s;
+}
 
 /* ---- templates ------------------------------------------------------- */
 
@@ -558,13 +626,25 @@ static void
 gen_str(emit_t *e)
 {
     static const uint8_t ops[10] = { 0xa4, 0xa5, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xa6, 0xa7 };
-    int op = ops[rnd_below(10)];
+    int      op = ops[rnd_below(10)];
+    int      src_seg = -1; /* --shape seg: an override on the DS:ESI operand */
+    uint32_t src_base = 0;
 
-    /* Re-seat the pointers inside the data page and pick a small count. */
+    /* MOVS, LODS and CMPS read DS:ESI, which an override moves; STOS and
+       SCAS have only ES:EDI. */
+    if ((shapes & GEN_SHAPE_SEG) && !shape_depth && ((op & 0xfe) != 0xaa) && ((op & 0xfe) != 0xae) && chance2(40)) {
+        src_seg = override_seg();
+        if (src_seg >= 0)
+            src_base = seg_base(src_seg);
+    }
+
+    /* Re-seat the pointers inside the data page and pick a small count. The
+       values are offsets in their segments: the linear addresses are the
+       same whatever bases --shape seg drew. */
     e8(e, 0xbe); /* mov esi, imm32 */
-    e32(e, HARNESS_DATA + rnd_below(0x400));
+    e32(e, HARNESS_DATA + rnd_below(0x400) - src_base);
     e8(e, 0xbf); /* mov edi, imm32 */
-    e32(e, HARNESS_DATA + 0x800 + rnd_below(0x400));
+    e32(e, HARNESS_DATA + 0x800 + rnd_below(0x400) - seg_base(SEG_ES));
     if (!e->in_loop) {
         e8(e, 0xb9); /* mov ecx, imm32 */
         e32(e, rnd_below(25));
@@ -573,6 +653,8 @@ gen_str(emit_t *e)
         e8(e, chance(70) ? 0xf3 : 0xf2);
     if (chance(30))
         e8(e, 0x66);
+    if (src_seg >= 0)
+        e8(e, seg_prefix[src_seg]);
     e8(e, op);
 }
 
@@ -833,7 +915,7 @@ gen_mmx(emit_t *e)
 }
 
 static void
-gen_one(emit_t *e, uint32_t classes)
+gen_one_stock(emit_t *e, uint32_t classes)
 {
     uint32_t pick[9];
     int      n = 0;
@@ -862,6 +944,33 @@ gen_one(emit_t *e, uint32_t classes)
     }
 }
 
+/* One instruction (or a template's few), and what --shape seg and brk put
+   around it: a segment override in front, a JMP $+2 after, so a flags reader
+   that follows sits in another block than its producer. An override on an
+   instruction with no memory operand changes nothing; none goes on a Jcc. */
+static void
+gen_one(emit_t *e, uint32_t classes)
+{
+    int start = e->n;
+
+    gen_one_stock(e, classes);
+    if (!shapes || shape_depth || (e->n == start) || (e->n >= e->max))
+        return;
+    if ((shapes & GEN_SHAPE_SEG) && chance2(25) && ((e->p[start] & 0xf0) != 0x70)) {
+        int s = override_seg();
+
+        if (s >= 0) {
+            memmove(e->p + start + 1, e->p + start, e->n - start);
+            e->p[start] = seg_prefix[s];
+            e->n++;
+        }
+    }
+    if ((shapes & GEN_SHAPE_BRK) && chance2(35)) {
+        e8(e, 0xeb); /* jmp $+2 */
+        e8(e, 0x00);
+    }
+}
+
 /* A counted loop of one to three instructions: what the unroller works on. */
 static void
 gen_loop(emit_t *e, uint32_t classes)
@@ -887,6 +996,463 @@ gen_loop(emit_t *e, uint32_t classes)
         e8(e, 0xe2);                     /* loop back */
         e8(e, (uint8_t) -(body.n + 2));
     }
+}
+
+/* ---- shapes ----------------------------------------------------------- */
+
+/* A shape's template drawing stock instructions: from the second stream,
+   with no insertions of their own. */
+static void
+gen_one_inner(emit_t *e, uint32_t classes)
+{
+    shape_depth++;
+    streams_swap();
+    gen_one(e, classes);
+    streams_swap();
+    shape_depth--;
+}
+
+/* The loop back to top (dec ecx / jnz, or loop): one more pass while ECX
+   is not zero. */
+static void
+loop_back(emit_t *e, int top)
+{
+    if (chance2(50)) {
+        e8(e, 0x49); /* dec ecx */
+        e8(e, 0x75); /* jnz top */
+        e8(e, (uint8_t) -(e->n + 1 - top));
+    } else {
+        e8(e, 0xe2); /* loop top */
+        e8(e, (uint8_t) -(e->n + 1 - top));
+    }
+}
+
+/* --shape seg, the limit walk: a counted loop that steps EDI through the
+   walk's segment and crosses its limit on pass k >= 4, never on the pass
+   that compiles the loop. Byte-granular limit, the access straddling it by
+   0..size-1 bytes; a quarter of the walks end before the limit. */
+static struct {
+    int      on;
+    uint32_t start; /* EDI, an offset in the segment */
+    int      size;
+    int      count;
+} walk;
+
+static uint32_t
+walk_limit(void)
+{
+    int k = 4 + rnd2_below(walk.count - 3); /* the pass that faults */
+
+    if (chance2(25))
+        return walk.start + walk.count * walk.size + rnd2_below(64); /* no fault */
+    return walk.start + (k - 1) * walk.size - 1 + rnd2_below(walk.size);
+}
+
+static void
+gen_walk(emit_t *e, uint32_t classes)
+{
+    harness_gen_seg_t *s = &gcase->wide.seg[walk_seg];
+    const uint32_t     lin = HARNESS_DATA + 0x400 + rnd2_below(0x700);
+    const int          str = (walk_seg == SEG_ES) && chance2(50);
+    const uint8_t      pfx = seg_prefix[walk_seg];
+    int                top, form;
+
+    walk.size  = 1 << rnd2_below(3);
+    walk.count = 4 + rnd2_below(9);
+    walk.start = lin - s->base;
+    if (e->max - e->n < 160)
+        return;
+    if (str)
+        e8(e, 0xfc); /* cld */
+    e8(e, 0xbf); /* mov edi, start */
+    e32(e, walk.start);
+    e8(e, 0xb9); /* mov ecx, count */
+    e32(e, walk.count);
+    top = e->n;
+    e->in_loop = 1;
+    if ((classes & ~(GEN_STR | GEN_STACK)) && chance2(60))
+        gen_one_inner(e, classes & ~(GEN_STR | GEN_STACK));
+    e->in_loop = 0;
+    if (e->n - top > 100) {
+        e->n = top - 10 - str;
+        return;
+    }
+    if (walk.size == 2)
+        e8(e, 0x66);
+    if (str)
+        e8(e, (walk.size == 1) ? 0xaa : 0xab); /* stos */
+    else {
+        form = rnd2_below((walk.size == 4 && harness_model.x87) ? 5 : 4);
+        e8(e, pfx); /* [edi] is DS's without it */
+        switch (form) {
+            case 0: /* mov [edi], r */
+                e8(e, (walk.size == 1) ? 0x88 : 0x89);
+                e8(e, (rnd2_below(8) << 3) | 7);
+                break;
+            case 1: /* mov r, [edi]: EAX EDX EBP, not the counter */
+                {
+                    static const int regs[3] = { 0, 2, 5 };
+                    e8(e, (walk.size == 1) ? 0x8a : 0x8b);
+                    e8(e, (regs[rnd2_below(3)] << 3) | 7);
+                }
+                break;
+            case 2: /* add [edi], r */
+                e8(e, (walk.size == 1) ? 0x00 : 0x01);
+                e8(e, (rnd2_below(8) << 3) | 7);
+                break;
+            case 3: /* add [edi], imm8 */
+                e8(e, (walk.size == 1) ? 0x80 : 0x83);
+                e8(e, 0x07);
+                e8(e, rnd2());
+                break;
+            default: /* fld / fst dword [edi] */
+                e8(e, 0xd9);
+                e8(e, chance2(50) ? 0x07 : 0x17);
+                break;
+        }
+        e8(e, 0x83); /* add edi, size */
+        e8(e, 0xc7);
+        e8(e, walk.size);
+    }
+    loop_back(e, top);
+    walk.on  = 1;
+    s->gran  = 0;
+    s->limit = walk_limit();
+}
+
+/* --shape smc: a counted loop whose body holds an instruction and a store
+   into it, every pass or from the third, or a store into an instruction
+   after the loop. A taken jump always lies between the store and the bytes
+   it changed (the back edge; JMP $+2 before the one after the loop), and
+   store and fetch use the same linear address: the form every book in the
+   lane's refs gives for code that changes itself. The changed instruction
+   keeps its length: MOV r32,imm32 gets a new immediate, an ALU op on EAX
+   with imm32 a new opcode among the eight. */
+static void
+smc_store(emit_t *e, int opsite, int *disp_at)
+{
+    if (opsite) {
+        static const uint8_t ops[8] = { 0x05, 0x0d, 0x15, 0x1d, 0x25, 0x2d, 0x35, 0x3d };
+        uint8_t              op = ops[rnd2_below(8)];
+
+        if (chance2(50)) {
+            e8(e, 0xc6); e8(e, 0x05); *disp_at = e->n; e32(e, 0); e8(e, op);  /* mov byte [site], op */
+        } else {
+            e8(e, 0xc7); e8(e, 0x05); *disp_at = e->n; e32(e, 0);            /* mov dword [site], op | imm24 */
+            e32(e, op | (rnd2() << 8));
+        }
+        return;
+    }
+    switch (rnd2_below(8)) {
+        case 0: /* mov [site+1], r32 */
+            e8(e, 0x89); e8(e, 0x05 | (rnd2_below(8) << 3)); *disp_at = e->n; e32(e, 1);
+            break;
+        case 1: /* mov [site+1 or +3], r16 */
+            e8(e, 0x66); e8(e, 0x89); e8(e, 0x05 | (rnd2_below(8) << 3)); *disp_at = e->n; e32(e, 1 + 2 * rnd2_below(2));
+            break;
+        case 2: /* mov [site+1..4], r8 */
+            e8(e, 0x88); e8(e, 0x05 | (rnd2_below(8) << 3)); *disp_at = e->n; e32(e, 1 + rnd2_below(4));
+            break;
+        case 3: /* inc dword [site+1] */
+            e8(e, 0xff); e8(e, 0x05); *disp_at = e->n; e32(e, 1);
+            break;
+        case 4: /* add [site+1], r32 */
+            e8(e, 0x01); e8(e, 0x05 | (rnd2_below(8) << 3)); *disp_at = e->n; e32(e, 1);
+            break;
+        case 5: /* xor byte [site+1..4], imm8 */
+            e8(e, 0x80); e8(e, 0x35); *disp_at = e->n; e32(e, 1 + rnd2_below(4)); e8(e, rnd2());
+            break;
+        case 6: /* mov dword [site+1], imm32 */
+            e8(e, 0xc7); e8(e, 0x05); *disp_at = e->n; e32(e, 1); e32(e, rnd2());
+            break;
+        default: /* mov edi, site+1; stosd (EDI is an offset in ES) */
+            if (walk_seg == SEG_ES) {
+                e8(e, 0xff); e8(e, 0x05); *disp_at = e->n; e32(e, 1);
+                break;
+            }
+            e8(e, 0xbf); *disp_at = e->n; e32(e, 1 - seg_base(SEG_ES));
+            e8(e, 0xab);
+            break;
+    }
+}
+
+static void
+smc_site(emit_t *e, int opsite)
+{
+    if (opsite) {
+        static const uint8_t ops[8] = { 0x05, 0x0d, 0x15, 0x1d, 0x25, 0x2d, 0x35, 0x3d };
+        e8(e, ops[rnd2_below(8)]);
+    } else {
+        static const int regs[3] = { 0, 2, 5 }; /* not ECX, the counter */
+        e8(e, 0xb8 + regs[rnd2_below(3)]);
+    }
+    e32(e, rnd2());
+}
+
+static void
+gen_smc(emit_t *e, uint32_t classes)
+{
+    const int count  = 3 + rnd2_below(8);
+    const int after  = chance2(30);
+    const int from3  = chance2(50);
+    const int opsite = chance2(40);
+    int       top, site = -1, disp_at = -1, skip_at = -1, store_at;
+    uint32_t  off;
+
+    if (e->max - e->n < 160)
+        return;
+    e8(e, 0xb9); /* mov ecx, count */
+    e32(e, count);
+    top = e->n;
+    if (!after) {
+        site = e->n;
+        smc_site(e, opsite);
+    }
+    e->in_loop = 1;
+    if ((classes & ~(GEN_STR | GEN_STACK)) && chance2(60))
+        gen_one_inner(e, classes & ~(GEN_STR | GEN_STACK));
+    e->in_loop = 0;
+    if (e->n - top > 90) {
+        e->n = top - 5;
+        return;
+    }
+    if (from3) {
+        e8(e, 0x83); /* cmp ecx, count - 2 */
+        e8(e, 0xf9);
+        e8(e, count - 2);
+        e8(e, 0x77); /* ja over the store: passes 1 and 2 */
+        skip_at = e->n;
+        e8(e, 0);
+    }
+    store_at = e->n;
+    smc_store(e, opsite, &disp_at);
+    if (skip_at >= 0)
+        e->p[skip_at] = e->n - store_at;
+    loop_back(e, top);
+    if (after) {
+        e8(e, 0xeb); /* jmp $+2 */
+        e8(e, 0x00);
+        site = e->n;
+        smc_site(e, opsite);
+    }
+    if (e->n > e->max)
+        return;
+    /* The store's address: the site's, plus the offset smc_store() left in
+       the displacement (EDI for STOSD, an offset in ES). */
+    off = e->p[disp_at] | (e->p[disp_at + 1] << 8) | ((uint32_t) e->p[disp_at + 2] << 16) | ((uint32_t) e->p[disp_at + 3] << 24);
+    off += harness_gen_body_addr + (uint32_t) (e->p + site - gcase->body);
+    e->p[disp_at]     = off & 0xff;
+    e->p[disp_at + 1] = (off >> 8) & 0xff;
+    e->p[disp_at + 2] = (off >> 16) & 0xff;
+    e->p[disp_at + 3] = off >> 24;
+    gcase->wide.smc   = 1;
+}
+
+/* --shape pages: EBX moved to another page or back, as an offset in DS
+   (flat). In [p+100h, p+e00h] of a page p every [ebx+disp8] form stays in
+   p; the extra pages are one span, so EBX in [9100h, ae00h] keeps them in
+   it, and near a000h an operand straddles the two. */
+#define GEN_PAGE_X0 0x9000
+#define GEN_PAGE_X1 0xa000
+
+static void
+gen_ebx(emit_t *e)
+{
+    uint32_t v;
+
+    if (chance2(25))
+        v = HARNESS_DATA + 0x100 + rnd2_below(0xd01);
+    else if (chance2(40))
+        v = GEN_PAGE_X1 - 0x80 + rnd2_below(0x100);
+    else
+        v = GEN_PAGE_X0 + 0x100 + rnd2_below(0x1d01);
+    if (chance2(50))
+        v &= ~7;
+    e8(e, 0xbb); /* mov ebx, imm32 */
+    e32(e, v);
+}
+
+/* Between two stock instructions at the top level: what the shapes add. */
+static void
+gen_shape_slot(emit_t *e, uint32_t classes)
+{
+    if ((walk_seg >= 0) && !walk.on && chance2(12))
+        gen_walk(e, classes);
+    if ((shapes & GEN_SHAPE_SMC) && harness_model.smc && !gcase->wide.smc && chance2(12))
+        gen_smc(e, classes);
+    if ((shapes & GEN_SHAPE_PAGES) && chance2(8))
+        gen_ebx(e);
+}
+
+/* A base for ES, FS or GS: 0, a small one, or one a page or more away. With
+   EBX in the window that keeps [ebx+disp8] in its page, an override through
+   a base up to 1000h lands below the code page, and 3000h or 4000h on an
+   extra page; the code page is out of reach of every one. */
+static uint32_t
+seg_base_draw(void)
+{
+    switch (rnd2_below(4)) {
+        case 0:
+            return 0;
+        case 1:
+            return (1 + rnd2_below(0x100)) << 4;
+        case 2:
+            return 1 + rnd2_below(0xfff);
+        default:
+            if (shapes & GEN_SHAPE_PAGES)
+                return chance2(50) ? 0x3000 : 0x4000;
+            return 0x1000;
+    }
+}
+
+/* A limit that no access the generator makes passes: 4 GB, or byte-granular
+   above every offset (c000h and up, past the extra pages). */
+static void
+seg_limit_big(harness_gen_seg_t *s)
+{
+    if (chance2(50)) {
+        s->gran  = 1;
+        s->limit = 0xfffff;
+    } else {
+        s->gran  = 0;
+        s->limit = 0xc000 + rnd2_below(0xf4000);
+    }
+}
+
+static void
+gen_segs(harness_case_t *c, uint32_t classes)
+{
+    for (int i = SEG_ES; i <= SEG_GS; i++) {
+        c->wide.seg[i].base = seg_base_draw();
+        seg_limit_big(&c->wide.seg[i]);
+    }
+    c->wide.seg[SEG_SS].base = chance2(50) ? 0 : ((1 + rnd2_below(0x100)) << 4);
+    seg_limit_big(&c->wide.seg[SEG_SS]);
+    c->regs[4] -= c->wide.seg[SEG_SS].base; /* ESP */
+    c->regs[7] -= c->wide.seg[SEG_ES].base; /* EDI */
+    walk_seg = -1;
+    if (harness_model.limit_walk && chance2(70))
+        walk_seg = (classes & GEN_STR) ? (SEG_FS + rnd2_below(2)) : rnd2_below(3);
+}
+
+/* Two more data pages, as the case's extra pages: loaded, hashed into the
+   state and put back like the code page, never part of the code. */
+static void
+gen_pages(harness_case_t *c)
+{
+    for (int p = 0; p < 2; p++) {
+        c->pages[c->pages_nr].phys = p ? GEN_PAGE_X1 : GEN_PAGE_X0;
+        for (int i = 0; i < HARNESS_PAGE; i++)
+            c->pages[c->pages_nr].bytes[i] = rnd2();
+        c->pages_nr++;
+    }
+}
+
+/* --shape state: the second start state. The pointers (EBX ESP ESI EDI),
+   the body, the segment bases and the extra pages stay; the rest is drawn
+   again in part. A segment with base 0 may swap flat 4 GB for a 1 MB limit
+   or back, which no offset here reaches; the walk's limit may move. */
+static harness_case_t case_b;
+
+static double
+rnd2_double(void)
+{
+    switch (rnd2_below(8)) {
+        case 0: return 0.0;
+        case 1: return -0.0;
+        case 2: return 1.0;
+        case 3: return -1.0;
+        case 4: return (double) (int32_t) rnd2();
+        case 5: return INFINITY;
+        case 6: return NAN;
+        default: return 0.5 + rnd2_below(1000) / 7.0;
+    }
+}
+
+static void
+gen_state_b(const harness_case_t *c)
+{
+    static const int gprs[4] = { 0, 1, 2, 5 };
+
+    memcpy(&case_b, c, sizeof(case_b));
+    case_b.wide.b = NULL;
+    for (int i = 0; i < 4; i++) {
+        if (chance2(60))
+            case_b.regs[gprs[i]] = rnd2();
+    }
+    case_b.eflags = (rnd2() & 0x0cd5) | 2;
+    if (chance2(50)) {
+        case_b.npxc = 0x003f | (rnd2_below(4) << 8);
+        case_b.npxc |= rnd2_below(4) << 10;
+    }
+    case_b.top = rnd2_below(8);
+    for (int i = 0; i < 8; i++) {
+        if (chance2(30)) {
+            case_b.tag[i] = 0;
+            case_b.st[i]  = 0.0;
+        } else if (chance2(50)) {
+            case_b.tag[i] = 1;
+            case_b.st[i]  = rnd2_double();
+        }
+        if (chance2(50)) {
+            case_b.mm[i] = (uint64_t) rnd2() << 32;
+            case_b.mm[i] |= rnd2();
+        }
+    }
+    for (int i = 0; i < HARNESS_PAGE; i++) {
+        if (chance2(25))
+            case_b.data[i] = rnd2();
+    }
+    if (shapes & GEN_SHAPE_SEG) {
+        for (int i = SEG_ES; i <= SEG_GS; i++) {
+            harness_gen_seg_t *s = &case_b.wide.seg[i];
+
+            if ((i == walk_seg) || s->base || !chance2(50))
+                continue;
+            s->gran  = !s->gran;
+            s->limit = 0xfffff;
+        }
+        if (walk.on && chance2(50))
+            case_b.wide.seg[walk_seg].limit = walk_limit();
+    }
+}
+
+static const struct {
+    const char *name;
+    uint32_t    bit;
+} shape_table[] = {
+    { "seg", GEN_SHAPE_SEG }, { "smc", GEN_SHAPE_SMC }, { "pages", GEN_SHAPE_PAGES },
+    { "state", GEN_SHAPE_STATE }, { "brk", GEN_SHAPE_BRK }, { "all", GEN_SHAPE_ALL },
+};
+
+const char *
+harness_gen_shape_names(void)
+{
+    return "seg,smc,pages,state,brk,all";
+}
+
+int
+harness_gen_shapes_parse(const char *spec, uint32_t *out)
+{
+    uint32_t v = 0;
+
+    while (*spec) {
+        const char *end = strchr(spec, ',');
+        size_t      len = end ? (size_t) (end - spec) : strlen(spec);
+        int         found = 0;
+
+        for (size_t i = 0; i < sizeof(shape_table) / sizeof(shape_table[0]); i++) {
+            if (strlen(shape_table[i].name) == len && !strncmp(spec, shape_table[i].name, len)) {
+                v |= shape_table[i].bit;
+                found = 1;
+            }
+        }
+        if (!found)
+            return 0;
+        spec = end ? end + 1 : spec + len;
+    }
+    *out = v;
+    return 1;
 }
 
 /* ---- initial state ---------------------------------------------------- */
@@ -972,6 +1538,14 @@ harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes)
     rng = seed * 0x9e3779b97f4a7c15ULL + 0x2545f4914f6cdd1dULL;
     for (int i = 0; i < 8; i++)
         rnd();
+    gcase       = c;
+    shapes      = harness_gen_shapes;
+    shape_depth = 0;
+    walk_seg    = -1;
+    walk.on     = 0;
+    rng2        = seed * 0xbf58476d1ce4e5b9ULL + 0x94d049bb133111ebULL;
+    for (int i = 0; i < 8; i++)
+        rnd2();
 
     for (int i = 0; i < 8; i++)
         c->regs[i] = rnd();
@@ -1007,6 +1581,11 @@ harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes)
         memcpy(c->data + 0x100 + i * 8, &d, 8);
         memcpy(c->data + 0x800 + i * 8, &d, 8);
     }
+    c->wide.shapes = shapes;
+    if (shapes & GEN_SHAPE_SEG)
+        gen_segs(c, classes);
+    if (shapes & GEN_SHAPE_PAGES)
+        gen_pages(c);
 
     e.p      = c->body;
     e.n      = 0;
@@ -1015,6 +1594,8 @@ harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes)
     pushes   = 0;
     n = 6 + rnd_below(43);
     for (int i = 0; i < n && e.n < e.max - 64; i++) {
+        if (shapes)
+            gen_shape_slot(&e, classes);
         if ((classes & (GEN_ALU | GEN_MOV | GEN_SHIFT | GEN_FLAGS | GEN_X87 | GEN_MMX)) && chance(8))
             gen_loop(&e, classes);
         else
@@ -1029,5 +1610,29 @@ harness_gen_case(harness_case_t *c, uint64_t seed, uint32_t classes)
     for (size_t i = 0; i + 1 < sizeof(class_table) / sizeof(class_table[0]); i++)
         if (classes & class_table[i].bit)
             l += sprintf(l, "%s%s", (l[-1] == '[') ? "" : ",", class_table[i].name);
-    sprintf(l, "] %d bytes", c->body_len);
+    l += sprintf(l, "]");
+    for (size_t i = 0; i + 1 < sizeof(shape_table) / sizeof(shape_table[0]); i++)
+        if (shapes & shape_table[i].bit)
+            l += sprintf(l, "%s%s", (l[-1] == ']') ? " +" : ",", shape_table[i].name);
+    sprintf(l, " %d bytes", c->body_len);
+
+    if (shapes) {
+        char *r   = c->wide.replay;
+        char *end = r + sizeof(c->wide.replay);
+
+        r += snprintf(r, end - r, "--seed %" PRIu64 " --class ", seed);
+        for (size_t i = 0; i + 1 < sizeof(class_table) / sizeof(class_table[0]) && r < end; i++)
+            if (classes & class_table[i].bit)
+                r += snprintf(r, end - r, "%s%s", (r[-1] == ' ') ? "" : ",", class_table[i].name);
+        if (r < end)
+            r += snprintf(r, end - r, " --shape ");
+        for (size_t i = 0; i + 1 < sizeof(shape_table) / sizeof(shape_table[0]) && r < end; i++)
+            if (shapes & shape_table[i].bit)
+                r += snprintf(r, end - r, "%s%s", (r[-1] == ' ') ? "" : ",", shape_table[i].name);
+    }
+
+    if (shapes & GEN_SHAPE_STATE) {
+        gen_state_b(c);
+        c->wide.b = &case_b;
+    }
 }

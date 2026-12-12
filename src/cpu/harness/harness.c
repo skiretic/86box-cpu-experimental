@@ -118,6 +118,7 @@ typedef struct harness_state_t {
     uint32_t code_bytes;  /* code page bytes the run left changed */
     uint32_t code_first;  /* the lowest of them */
     uint64_t code_hash;   /* over the code page as the run left it */
+    uint32_t codepg_bytes; /* of code_bytes, those in the code page itself; not compared */
     uint64_t stack_hash;  /* over the stack page as the run left it */
     harness_pg_t pg;      /* --pg, --watch: zero without them */
     uint32_t meas[1 + REC_MEAS_NR]; /* the case's measurements, not compared */
@@ -146,6 +147,10 @@ dump_case_hex(const harness_case_t *c)
         fprintf(stderr, "%02x", c->body[i]);
     harness_pages_dump(c);
     fprintf(stderr, "\n");
+    /* A --shape case's segments and second state are not in the text above:
+       these options, with the run's CPU options, draw it again. */
+    if (c->wide.shapes)
+        fprintf(stderr, "  replay: %s\n", c->wide.replay);
 }
 
 /* --list: the process's own stderr, kept while stderr is a case's; the
@@ -520,6 +525,65 @@ model_cpuid_edx(void)
    FCOS and FSINCOS "do not exist" on the 8087 and 80287 (80387 PRM 1987,
    appendix D); the 287XL "supports all 80387 instructions" (Intel287 XL/XLT
    data sheet 1992). */
+
+/* --shape smc: code that stores into an instruction, then jumps, then runs
+   it, sees the new bytes. Drawn only for the CPUs whose own book says so:
+   i486 PRM 1990 12.2.3 and Am486 SUM 1994 A.4.2.3 (a jump after the write
+   flushes the prefetch unit); Pentium developer's manual vol. 3 1995 18.2.3,
+   and for the P24T its own data sheet (Pentium OverDrive 1995, p. 1: "a true
+   Pentium processor core"); Pentium Pro developer's manual vol. 3 1996 11.7;
+   the internal snoop in each K6 part's own data sheet: AMD-K6 20695E,
+   AMD-K6-2 21850, AMD-K6-III 21918B, Mobile AMD-K6-2+ 23446B, Mobile
+   AMD-K6-III+ 23535A (the "Internal Snoop" item); 6x86 and 6x86MX data books (writes
+   checked against the instruction line cache), and for the 6x86L Cyrix
+   application note 106 rev. 1.5, "applicable to the entire line of 6x86"
+   processors, 2.10 (a write to a location in the 256-byte instruction line
+   buffer is detected as self-modifying code); WinChip C6 data sheet 1997
+   and WinChip 2 data sheet 1999 version B (DSMC: strict coherency, or
+   coherent once a branch is taken after the store). The 386's books state
+   no rule for it. */
+static int
+model_smc(int type)
+{
+    switch (type) {
+        case CPU_i486SX: case CPU_i486DX: case CPU_i486SX_SLENH: case CPU_i486DX_SLENH:
+        case CPU_Am486SX: case CPU_Am486DX: case CPU_Am486DXL: case CPU_ENH_Am486DX:
+        case CPU_P24T: case CPU_PENTIUM: case CPU_PENTIUMMMX:
+        case CPU_PENTIUMPRO: case CPU_PENTIUM2: case CPU_PENTIUM2D:
+        case CPU_K6: case CPU_K6_2: case CPU_K6_2C: case CPU_K6_3: case CPU_K6_2P: case CPU_K6_3P:
+        case CPU_Cx6x86: case CPU_Cx6x86L: case CPU_Cx6x86MX:
+        case CPU_WINCHIP: case CPU_WINCHIP2:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* --shape seg's limit walk: an access past an expand-up data segment's limit
+   is #GP(0). Drawn only for the CPUs whose own book states it: 386 PRM 1990
+   6.2.2 and 386SX PRM 1989 6.2.2, i486 PRM 1990 6.2.2, Am486 SUM 1994
+   A.2.3.2.2, Pentium developer's manual vol. 3 1995 12.2.2 (the P24T as
+   above), Pentium Pro developer's manual vol. 3 1996 4.3, 6x86 and 6x86MX
+   data books (instruction set notes, note h). The WinChip and K6 books here
+   do not state it (the K6 sheets' exception table gives #GP only as
+   "segment related or miscellaneous invalid actions"), nor does the 6x86L's
+   (Cyrix application note 106; it has no data book here). */
+static int
+model_limit_walk(int type)
+{
+    switch (type) {
+        case CPU_386SX: case CPU_386DX:
+        case CPU_i486SX: case CPU_i486DX: case CPU_i486SX_SLENH: case CPU_i486DX_SLENH:
+        case CPU_Am486SX: case CPU_Am486DX: case CPU_Am486DXL: case CPU_ENH_Am486DX:
+        case CPU_P24T: case CPU_PENTIUM: case CPU_PENTIUMMMX:
+        case CPU_PENTIUMPRO: case CPU_PENTIUM2: case CPU_PENTIUM2D:
+        case CPU_Cx6x86: case CPU_Cx6x86MX:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static void
 model_probe(void)
 {
@@ -534,6 +598,8 @@ model_probe(void)
     harness_model.fcmov   = harness_model.cmov && (edx & 1) && hasfpu && (type != CPU_CxGX1); /* and FPU */
     harness_model.x87     = hasfpu;
     harness_model.x87_387 = hasfpu && (fpu_type >= FPU_287XL);
+    harness_model.smc        = model_smc(type);
+    harness_model.limit_walk = model_limit_walk(type);
 }
 
 /* What mem_reset() gives a new process, put back in place: mem_reset()
@@ -800,6 +866,41 @@ page_nr_cmp(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+/* --shape seg: the case's ES, FS, GS and SS descriptors at SEL_SHAPE_*,
+   in RAM and in the reference, so the GDT page is not a store the case
+   made; cleared again for a case without them. Accessed set, as above. */
+static void
+load_case_segs(const harness_case_t *c)
+{
+    static int written;
+    uint8_t    d[32];
+
+    if (!(c->wide.shapes & GEN_SHAPE_SEG)) {
+        if (written) {
+            memset(ram + HARNESS_GDT + SEL_SHAPE_ES, 0, sizeof(d));
+            memset(ram_ref + HARNESS_GDT + SEL_SHAPE_ES, 0, sizeof(d));
+            written = 0;
+        }
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        const harness_gen_seg_t *s = &c->wide.seg[i];
+        uint8_t                 *p = d + i * 8;
+
+        p[0] = s->limit & 0xff;
+        p[1] = (s->limit >> 8) & 0xff;
+        p[2] = s->base & 0xff;
+        p[3] = (s->base >> 8) & 0xff;
+        p[4] = (s->base >> 16) & 0xff;
+        p[5] = 0x93;                                                  /* present, DPL 0, data, writable, accessed */
+        p[6] = (s->gran ? 0x80 : 0) | 0x40 | ((s->limit >> 16) & 0x0f); /* G, B */
+        p[7] = s->base >> 24;
+    }
+    memcpy(ram + HARNESS_GDT + SEL_SHAPE_ES, d, sizeof(d));
+    memcpy(ram_ref + HARNESS_GDT + SEL_SHAPE_ES, d, sizeof(d));
+    written = 1;
+}
+
 static void
 load_case(const harness_case_t *c, int with_code)
 {
@@ -943,8 +1044,9 @@ load_case(const harness_case_t *c, int with_code)
        be used with PG now clear. */
     flushmmucache();
 
+    load_case_segs(c);
     gdt.base  = HARNESS_GDT;
-    gdt.limit = 0x27;
+    gdt.limit = (c->wide.shapes & GEN_SHAPE_SEG) ? 0x47 : 0x27;
     idt.base  = HARNESS_IDT;
     idt.limit = 0x7ff;
     ldt.seg   = 0;
@@ -967,10 +1069,14 @@ load_case(const harness_case_t *c, int with_code)
 
     loadcs(c->mode16 ? SEL_CODE16 : SEL_CODE32);
     loadseg(SEL_DATA32, &cpu_state.seg_ds);
-    loadseg(SEL_DATA32, &cpu_state.seg_es);
-    loadseg(SEL_DATA32, &cpu_state.seg_fs);
-    loadseg(SEL_DATA32, &cpu_state.seg_gs);
-    loadseg(c->mode16 ? SEL_DATA16 : SEL_DATA32, &cpu_state.seg_ss);
+    {
+        const int segs = !!(c->wide.shapes & GEN_SHAPE_SEG);
+
+        loadseg(segs ? SEL_SHAPE_ES : SEL_DATA32, &cpu_state.seg_es);
+        loadseg(segs ? SEL_SHAPE_FS : SEL_DATA32, &cpu_state.seg_fs);
+        loadseg(segs ? SEL_SHAPE_GS : SEL_DATA32, &cpu_state.seg_gs);
+        loadseg(segs ? SEL_SHAPE_SS : (c->mode16 ? SEL_DATA16 : SEL_DATA32), &cpu_state.seg_ss);
+    }
     if (cpu_state.abrt) {
         fprintf(stderr, "segment load faulted (abrt %02x) while loading the case\n", cpu_state.abrt);
         exit(2);
@@ -1137,6 +1243,7 @@ capture(harness_state_t *s, int status)
     for (int i = 0; i < HARNESS_PAGE; i++)
         s->stack_hash = (s->stack_hash ^ ram[HARNESS_STACK + i]) * 0x100000001b3ull;
     capture_code_page(s);
+    s->codepg_bytes = s->code_bytes;
     harness_pages_capture(&s->code_bytes, &s->code_first, &s->code_hash);
 }
 
@@ -1460,6 +1567,15 @@ reset_blocks(void)
    generated body wrote its code page, 8 the harness's own code faulted or a
    generated body took #UD; and 16, not a failure, when the case ran none of
    its body (it was empty, faulted on its first instruction, or reset). */
+/* Code bytes a generated case's run changed that it must not have. */
+static uint32_t
+code_written(const harness_case_t *c, const harness_state_t *s)
+{
+    if (c->wide.smc)
+        return 0;
+    return (c->wide.shapes & GEN_SHAPE_PAGES) ? s->codepg_bytes : s->code_bytes;
+}
+
 static int
 run_case(const harness_case_t *c)
 {
@@ -1474,6 +1590,10 @@ run_case(const harness_case_t *c)
     int                    no_body   = 0;
     uint32_t               eip0;
     int                    result    = 0;
+    /* --shape state's runs */
+    static harness_state_t stb[MAX_RUNS + 1];
+    static char            run_name_b[MAX_RUNS + 1][24];
+    int                    nb = 0, bcompiled = 0, bconverged = 0, wrote_code_b = 0;
 
     cur_case = c;
     build_code(c);
@@ -1494,6 +1614,23 @@ run_case(const harness_case_t *c)
        without the CPU writing them, so nothing marks the old blocks. */
     step("codegen_reset");
     reset_blocks();
+    /* A case that stored into its code page left the page's dirty bits up
+       from its last write-back (capture_code_page()), and the next case's
+       blocks over those bytes would be dropped as written. The code page's
+       masks are set as a new process has them, so no code page state from
+       an earlier case reaches this one. */
+    {
+        page_t *page = &pages[HARNESS_CODE >> 12];
+
+        page->dirty_mask        = 0;
+        page->code_present_mask = 0;
+        if (page->byte_dirty_mask)
+            memset(page->byte_dirty_mask, 0, 64 * sizeof(uint64_t));
+        if (page->byte_code_present_mask)
+            memset(page->byte_code_present_mask, 0, 64 * sizeof(uint64_t));
+        if (page_in_evict_list(page))
+            page_remove_from_evict_list(page);
+    }
 
     strcpy(run_name[0], "interpreter");
     step(run_name[0]);
@@ -1552,12 +1689,58 @@ run_case(const harness_case_t *c)
             strcpy(run_name[nruns], "compiled");
         }
     }
+
+    /* --shape state: the second start state, on the blocks the runs above
+       left. Its interpreter run is its reference; its first recompiler run
+       runs code compiled for the first state. A block the interpreter run
+       dropped (a store into its code) is compiled again in that run with the
+       same signature, so, as above, the first run is never the compiled one:
+       the runs go on until a later one changes no block, then one more. */
+    if (c->wide.b) {
+        const harness_case_t *b = c->wide.b;
+
+        bcompiled  = 0;
+        bconverged = 0;
+        strcpy(run_name_b[0], "interpreter B");
+        step(run_name_b[0]);
+        load_case(b, 0);
+        step("run interpreter");
+        stb[0].status = run_until_halt(0);
+        capture(&stb[0], stb[0].status);
+        for (nb = 1; nb <= passes; nb++) {
+            uint64_t before = blocks_sig();
+
+            if (bcompiled)
+                strcpy(run_name_b[nb], "compiled B 2");
+            else
+                snprintf(run_name_b[nb], sizeof(run_name_b[nb]), "B pass %d", nb);
+            step(run_name_b[nb]);
+            load_case(b, 0);
+            step("run recompiler");
+            stb[nb].status = run_until_halt(1);
+            capture(&stb[nb], stb[nb].status);
+            if (bcompiled) {
+                nb++;
+                bconverged = 1;
+                break;
+            }
+            if (nb > 1 && blocks_sig() == before) {
+                bcompiled = nb;
+                strcpy(run_name_b[nb], "compiled B");
+            }
+        }
+    }
     step("report");
 
-    /* A hand body may write its code on purpose; a generated one must not. */
+    /* A hand body may write its code on purpose; a generated one must not,
+       but for --shape smc's stores. An extra page of --shape pages is data. */
     for (int r = 0; r < nruns && c->generated && !wrote_code; r++) {
-        if (st[r].code_bytes)
+        if (code_written(c, &st[r]))
             wrote_code = r + 1;
+    }
+    for (int r = 0; r < nb && !wrote_code && !wrote_code_b; r++) {
+        if (code_written(c, &stb[r]))
+            wrote_code_b = r + 1;
     }
 
     /* The meter reads the deltas and prints its own line. */
@@ -1593,6 +1776,11 @@ run_case(const harness_case_t *c)
             bad = compare_silent(&st[0], &st[r]);
         if (!bad && st[compiled + 1].tsc_delta != st[compiled].tsc_delta)
             bad = 1;
+        if (!bad && nb) {
+            bad = !bconverged || wrote_code_b || (stb[bcompiled + 1].tsc_delta != stb[bcompiled].tsc_delta);
+            for (int r = 1; r < nb && !bad; r++)
+                bad = compare_silent(&stb[0], &stb[r]);
+        }
         if (!bad) {
             cur_case = NULL;
             return no_body ? 16 : 0;
@@ -1613,9 +1801,28 @@ run_case(const harness_case_t *c)
         printf("\n  TIMING %s %" PRIu64 " != %s %" PRIu64 "\n", run_name[compiled], st[compiled].tsc_delta, run_name[compiled + 1], st[compiled + 1].tsc_delta);
         result |= 2;
     }
+    if (nb) {
+        for (int r = 1; r < nb; r++) {
+            if (compare(&stb[0], &stb[r])) {
+                printf("\n  STATE %s != %s (%d fields)\n", run_name_b[0], run_name_b[r], diff_lines);
+                result |= 1;
+            }
+        }
+        if (!bconverged) {
+            printf("\n  NOT CONVERGED B within %d recompiler runs\n", nb - 1);
+            result |= 2;
+        } else if (stb[bcompiled + 1].tsc_delta != stb[bcompiled].tsc_delta) {
+            printf("\n  TIMING %s %" PRIu64 " != %s %" PRIu64 "\n", run_name_b[bcompiled], stb[bcompiled].tsc_delta, run_name_b[bcompiled + 1], stb[bcompiled + 1].tsc_delta);
+            result |= 2;
+        }
+    }
     if (wrote_code) {
         printf("\n  WRITES ITS CODE PAGE in %s: %u byte(s), first at %08x\n", run_name[wrote_code - 1],
                st[wrote_code - 1].code_bytes, st[wrote_code - 1].code_first);
+        result |= 4;
+    } else if (wrote_code_b) {
+        printf("\n  WRITES ITS CODE PAGE in %s: %u byte(s), first at %08x\n", run_name_b[wrote_code_b - 1],
+               stb[wrote_code_b - 1].code_bytes, stb[wrote_code_b - 1].code_first);
         result |= 4;
     }
     if (harness_fault == 1) {
@@ -1641,6 +1848,11 @@ run_case(const harness_case_t *c)
             printf("  %s:\n", run_name[r]);
             dump_state(&st[r]);
             harness_meas_print(st[r].meas, run_name[r]);
+        }
+        for (int r = 0; r < nb; r++) {
+            printf("  %s:\n", run_name_b[r]);
+            dump_state(&stb[r]);
+            harness_meas_print(stb[r].meas, run_name_b[r]);
         }
         dump_case_hex(c);
     }
@@ -1795,6 +2007,8 @@ usage(void)
             "  --seed <n>           one generated case\n"
             "  --seeds <a>-<b>      generated cases a..b\n"
             "  --class <list>       generator classes, comma separated (%s), default all\n"
+            "  --shape <list>       what generated cases get beyond their classes, comma separated\n"
+            "                       (seg,smc,pages,state,brk,all), default none\n"
             "  --mode16             16-bit code and stack segments\n"
             "  --softfloat          softfloat FPU (the compiled x87 tables are bypassed)\n"
             "  --fast-fpu-env       accurate FPU environment off: compiled x87 code leaves the\n"
@@ -2468,6 +2682,11 @@ main(int argc, char **argv)
                 fprintf(stderr, "unknown class in %s (known: %s)\n", argv[i], harness_gen_class_names());
                 return 2;
             }
+        } else if (!strcmp(argv[i], "--shape") && i + 1 < argc) {
+            if (!harness_gen_shapes_parse(argv[++i], &harness_gen_shapes)) {
+                fprintf(stderr, "unknown shape in %s (known: %s)\n", argv[i], harness_gen_shape_names());
+                return 2;
+            }
         } else if (!strcmp(argv[i], "--mode16")) {
             mode16 = 1;
         } else if (!strcmp(argv[i], "--softfloat")) {
@@ -2612,6 +2831,23 @@ main(int argc, char **argv)
         harness_faults += !!(r & 8);
     }
     if (have_seeds) {
+        uint8_t prelude[128];
+
+        /* The shapes draw 32-bit code in flat CS: no --mode16. A code-page
+           store addresses the body where build_code() puts it. */
+        if (harness_gen_shapes && mode16) {
+            fprintf(stderr, "--shape draws 32-bit code: not with --mode16\n");
+            free(c);
+            return 2;
+        }
+        /* A cut body keeps smc's store, whose address names an instruction
+           the cut may have removed: the store would land in the epilogue. */
+        if ((harness_gen_shapes & GEN_SHAPE_SMC) && (truncate_to >= 0)) {
+            fprintf(stderr, "--truncate cuts --shape smc's stores from their targets: not together\n");
+            free(c);
+            return 2;
+        }
+        harness_gen_body_addr = HARNESS_CODE + emit_prelude(prelude, 0);
         for (uint64_t s = seed_a; s <= seed_b; s++) {
             harness_gen_case(c, s, classes);
             c->mode16 = mode16;
