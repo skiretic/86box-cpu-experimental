@@ -104,7 +104,7 @@ machine_has_flags(int m, uintptr_t flags)
 }
 
 /* cpu_is_eligible() reads these for the PC-98 machines; the harness never
-   calls it, and its one machine is neither of them. */
+   calls it, and its one machine is none of them. */
 const device_t *
 machine_get_device(UNUSED(int m))
 {
@@ -131,6 +131,12 @@ machine_pc9801da_init(UNUSED(const machine_t *model))
 
 int
 machine_pc9821xe10_init(UNUSED(const machine_t *model))
+{
+    return 0;
+}
+
+int
+machine_ibmxt_inboard386_init(UNUSED(const machine_t *model))
 {
     return 0;
 }
@@ -207,6 +213,13 @@ i8018x_pcb_icu_pending(void)
     return 0;
 }
 
+int
+i8018x_pcb_icu_take(int *type)
+{
+    (void) type;
+    return 0;
+}
+
 void
 pcjr_waitstates(void *priv)
 {
@@ -217,6 +230,27 @@ void
 automation_reset(int hard)
 {
     (void) hard;
+}
+
+/* The interrupt trace is off in the harness: INT n never enters it. */
+int     automation_int_on      = 0;
+int     automation_int_pending = 0;
+uint8_t automation_int_traced[32];
+
+void
+automation_int_enter(uint8_t vector)
+{
+    (void) vector;
+}
+
+void
+automation_int_fault(void)
+{
+}
+
+void
+automation_int_check(void)
+{
 }
 
 void
