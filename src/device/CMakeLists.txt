@@ -27,6 +27,7 @@ add_library(dev OBJECT
     cassette.c
     clock_ics9xxx.c
     dell_jumper.c
+    gal16v8.c
     hasp.c
     hwm.c
     hwm_gl518sm.c
@@ -40,21 +41,28 @@ add_library(dev OBJECT
     ibm_pc700_readout.c
     inboard386.c
     ibm_xma.c
+    ibm_xma_isa.c
     mcamem.c
     isamem.c
+    isamem_iab.c
+    isamem_everex.c
+    isamem_sixpak286.c
     isarom.c
     isartc.c
     isapnp.c
     kbc_3270pc.c
-    kbc_at.c
     kbc_at_dev.c
+    kbc_at_ctrl.c
     kbc_at_upi42.c
+    kbc_mind_upi42.c
     kbc_ps2_m25.c
     kbc_tvis.c
     kbc_xt.c
     keyboard.c
-    keyboard_at.c
-    keyboard_xt.c
+    keyboard_dev_at.c
+    keyboard_dev_xt.c
+    keyboard_mindset.c
+    keyboard_pc98x1.c
     lpt.c
     lpt_bpck.c
     lpt_bpck_link.c
@@ -86,9 +94,11 @@ add_library(dev OBJECT
     phoenix_486_jumper.c
     radisys_config.c
     serial_backend.c
+    serial_board_ibm.c
+    serial_board_pc98.c
+    serial_board_table.c
     serial_host.c
     serial_i8251.c
-    serial_pc9861k.c
     serial_ns8250.c
     serial_scn26x1.c
     softpower_ibm5140.c
@@ -101,7 +111,9 @@ add_library(dev OBJECT
     zenith_scratchpad.c
     lightpen_pxl380.c
     ../pcmcia/pcmcia.c
+    ../pcmcia/pcic_exca.c
     ../pcmcia/pcic_pd6722.c
+    ../pcmcia/pcic_pd6729.c
     ../pcmcia/net_te100pc16.c
     ../pcmcia/pccard_cis.c
     ../pcmcia/pccard_mfc.c
@@ -122,31 +134,13 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     endif()
 endif()
 
-if(ISAMEM_RAMPAGE)
-    target_compile_definitions(dev PRIVATE USE_ISAMEM_RAMPAGE)
-endif()
-
-if(ISAMEM_IAB)
-    target_compile_definitions(dev PRIVATE USE_ISAMEM_IAB)
-endif()
-
-if(ISAMEM_BRAT)
-    target_compile_definitions(dev PRIVATE USE_ISAMEM_BRAT)
-endif()
-
 if(CMAKE_SYSTEM_NAME MATCHES "Linux" AND VFIO AND VFIO_AVAILABLE)
     add_compile_definitions(USE_VFIO)
     target_sources(dev PRIVATE vfio.c)
 
-    # Embed the device preparation script, as not every supported compiler has #embed.
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vfio_setup_sh.h"
-        COMMAND "${CMAKE_COMMAND}" "-DIN=${CMAKE_CURRENT_SOURCE_DIR}/vfio-setup.sh"
-                "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/vfio_setup_sh.h" -DNAME=vfio_setup_sh
-                -P "${PROJECT_SOURCE_DIR}/cmake/EmbedFile.cmake"
-        DEPENDS vfio-setup.sh "${PROJECT_SOURCE_DIR}/cmake/EmbedFile.cmake"
-        COMMENT "Embedding vfio-setup.sh")
-    target_sources(dev PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/vfio_setup_sh.h")
-    target_include_directories(dev PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    # Embed the device preparation script.
+    include(EmbedFile)
+    embed_files(dev HEADER vfio_setup_sh.h FILES vfio-setup.sh)
 
     # An installed copy is preferred, as it comes with a polkit policy.
     include(GNUInstallDirs)

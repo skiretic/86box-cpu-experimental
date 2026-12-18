@@ -356,10 +356,7 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
             QString name = card.name;
             if (i == 0 && c == SOUND_INTERNAL && m_has_snd && machine_get_snd_device(machineId)) {
                 const QString devName = DeviceConfig::DeviceName(machine_get_snd_device(machineId), machine_get_snd_device(machineId)->internal_name, 0);
-                if (m_fixed_snd)
-                    name = tr("Onboard: %1").arg(devName);
-                else
-                    name += QString(" (%1)").arg(devName);
+                name += QStringLiteral(" (%1)").arg(devName);
             }
             int row = rows[i].add(name, c);
             scSound[i]->addDevice(card.dev, name);
@@ -377,7 +374,7 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
         cbox[i]->setCurrentIndex(selectedRows[i]);
     }
     if (m_fixed_snd)
-        ui->pushButtonConfigureSoundCard1->setEnabled(false);
+        ui->pushButtonConfigureSoundCard1->setEnabled(m_has_snd && device_has_config(machine_get_snd_device(machineId)));
 
     // Midi Out
     auto *model      = ui->comboBoxMidiOut->model();
@@ -476,9 +473,7 @@ SettingsSound::on_comboBoxSoundCard1_currentIndexChanged(int index)
 
     int sndCard = ui->comboBoxSoundCard1->currentData().toInt();
 
-    if (machine_has_flags_64(machineId, MACHINE_SOUND_FIXED))
-        ui->pushButtonConfigureSoundCard1->setEnabled(false);
-    else if (sndCard == SOUND_INTERNAL)
+    if (sndCard == SOUND_INTERNAL)
         ui->pushButtonConfigureSoundCard1->setEnabled(machine_has_flags(machineId, MACHINE_SOUND) && device_has_config(machine_get_snd_device(machineId)));
     else
         ui->pushButtonConfigureSoundCard1->setEnabled(sound_card_has_config(sndCard));
@@ -490,9 +485,6 @@ SettingsSound::on_comboBoxSoundCard1_currentIndexChanged(int index)
 void
 SettingsSound::on_pushButtonConfigureSoundCard1_clicked()
 {
-    if (machine_has_flags_64(machineId, MACHINE_SOUND_FIXED))
-        return;
-
     int   sndCard = ui->comboBoxSoundCard1->currentData().toInt();
     auto *device  = sound_card_getdevice(sndCard);
 

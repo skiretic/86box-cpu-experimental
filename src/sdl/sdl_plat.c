@@ -27,6 +27,9 @@
 #include "cpu.h"
 
 #include "sdl_render.h"
+#ifdef USE_SDL_IMGUI_UI
+#    include "sdl_ui_sbar.h"
+#endif
 
 /*
  * File system manipulation
@@ -192,6 +195,10 @@ plat_get_string(int i)
             return "The DVD image \"%s\" has been inserted into a drive that does not support DVD media and will be ignored.";
         case STRING_CDROM_IMAGE_TOO_LARGE:
             return "The image \"%s\" exceeds the maximum capacity of this drive and will be ignored.";
+        case STRING_CDROM_HOST_IN_USE:
+            return "The drive is in use by another application. Close it and select the drive again.";
+        case STRING_CDROM_HOST_ERROR:
+            return "The drive cannot be opened. See the log for more information.";
         case STRING_CHARDEV_CONNECT_ERROR:
             return "%s: Could not connect to %s: %s";
         case STRING_CHARDEV_CREATE_ERROR:
@@ -491,6 +498,12 @@ ui_notify(int what)
 
     if (what == UI_NOTIFY_SPEED) {
         ui_emu_status(runctl_speed());
+        return;
+    }
+    if (what == UI_NOTIFY_INDICATORS) {
+#ifdef USE_SDL_IMGUI_UI
+        sdl_ui_sbar_indicators_changed();
+#endif
         return;
     }
     if (what == UI_NOTIFY_MEDIA) {

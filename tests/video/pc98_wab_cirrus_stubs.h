@@ -1,5 +1,5 @@
 /* Link stubs for pc98_wab_cirrus_test.c: the parts of 86Box vid_cl54xx.c
- * references that the C-bus boards never reach. Included after the device
+ * references outside the scope of the video tests. Included after the device
  * code, so its types are known. */
 int         machine;
 const machine_t machines[1];
@@ -21,6 +21,19 @@ fatal(const char *fmt, ...)
     (void) fmt;
     abort();
 }
+
+/* MinGW retains references to other boards in the device tables. */
+const device_t pc9821a_e11_device      = { 0 };
+const device_t pc98_wab_b_device       = { 0 };
+const device_t pc98_iodata_ga1280a_device = { 0 };
+const device_t pc98_melco_wsn_v2_device = { 0 };
+const device_t pc98_melco_wsn_v4_device = { 0 };
+int machine_get_machine_from_internal_name(const char *name) { (void) name; return -1; }
+int rom_present(const char *name) { (void) name; return 0; }
+
+const device_t pc98_wsn_sound_device = { 0 };
+void       *device_add(const device_t *dev) { (void) dev; return NULL; }
+void        pc98_wsn_snd_set_ctrl(void *priv, uint8_t fm, uint8_t id, uint8_t pcm) { (void) priv, (void) fm, (void) id, (void) pcm; }
 
 uint64_t    device_get_bios_flags(const device_t *d, const char *n) { (void) d, (void) n; return 0; }
 uint32_t    device_get_bios_local(const device_t *d, const char *n) { (void) d, (void) n; return 0; }

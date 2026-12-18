@@ -187,6 +187,7 @@ typedef struct ide_board_t {
     int        inited;
     int        diag;
     int        force_ata3;
+    int        pdc20262_quirk;
     int        turbo_mapped;
 
     /* Optional controller-local PIO data-port wait, in nanoseconds per 16-bit word. */
@@ -1664,9 +1665,7 @@ ide_read_sectors(ide_t *ide, uint32_t sector, uint32_t count, uint8_t *buffer)
         return ret;
     }
 
-    FILE *image = ide->cf->image;
-    return (fseeko64(image, (off64_t) sector * 512, SEEK_SET) == 0 &&
-            fread(buffer, 512, count, image) == count) ? 0 : -1;
+    return hdd_file_pread(ide->cf->image, buffer, (size_t) count * 512, (uint64_t) sector * 512);
 }
 
 static int
@@ -1680,9 +1679,9 @@ ide_write_sectors(ide_t *ide, uint32_t sector, uint32_t count, uint8_t *buffer)
         return ret;
     }
 
-    FILE *image = ide->cf->image;
-    return (!ide->cf->wp && fseeko64(image, (off64_t) sector * 512, SEEK_SET) == 0 &&
-            fwrite(buffer, 512, count, image) == count && fflush(image) == 0) ? 0 : -1;
+    if (ide->cf->wp)
+        return -1;
+    return hdd_file_pwrite(ide->cf->image, buffer, (size_t) count * 512, (uint64_t) sector * 512);
 }
 
 static void
@@ -3490,8 +3489,11 @@ ide_readb(uint16_t addr, void *priv)
         case 0x6: /* Drive/Head */
             if (ide->type == IDE_NONE)
                 ret = 0x7f;
-            else
+            else {
                 ret = ide->tf->drvsel | ((ch & 1) ? 0xb0 : 0xa0);
+                if (dev->pdc20262_quirk)
+                    ret ^= 0x10;
+            }
             break;
 
         /* For ATAPI: Bit 5 is DMA ready, but without overlapped or interlaved DMA, it is
@@ -3709,9 +3711,13 @@ ide_callback(void *priv)
             break;
 
         case WIN_FLUSH_CACHE:
+            /* Also FLUSH CACHE EXT: the image reaches stable storage first.
+               A failed host flush is logged but never aborts the command. */
             if (ide->type == IDE_ATAPI)
                 err = ABRT_ERR;
             else {
+                if ((ide->type == IDE_HDD) && (hdd_image_flush(ide->hdd_num) < 0))
+                    ide_log("IDE %i: host flush of hard disk %i failed, ignored\n", ide->channel, ide->hdd_num);
                 ide->tf->atastat = DRDY_STAT | DSC_STAT;
                 ide_irq_raise(ide);
             }
@@ -4336,6 +4342,26 @@ ide_board_set_force_ata3(int board, int force_ata3)
         ide_boards[board]->force_ata3 = force_ata3;
 }
 
+/* The Promise Ultra66 (PDC20262) BIOS 2.00b18 interrupt handler ends by
+   toggling the device-select bit of the drive/head register and reading
+   the other device's status (FUN_15fd in U66 2.00b18), a workaround for
+   the 20262's interrupt-clear erratum. On the real chip the toggle is
+   harmless in context; in an emulator the interrupt lands between the
+   IDENTIFY wait loop's status polls, the toggle selects the other
+   (absent) device, and every following status read misses the drive
+   that just asserted DRQ. Modelling the 20262 drive/head readback with
+   the select bit inverted makes the handler's toggle write back the
+   device that was already selected, which is the observed net effect
+   on hardware. Only the 20262 boards get this. */
+void
+ide_board_set_pdc20262_quirk(int board, int on)
+{
+    ide_log("ide_board_set_pdc20262_quirk(%i, %i)\n", board, on);
+
+    if ((ide_boards[board] != NULL) && ide_boards[board]->inited)
+        ide_boards[board]->pdc20262_quirk = on;
+}
+
 static void ide_board_reset(int board);
 
 static void
@@ -4466,6 +4492,118 @@ ide_cf_image_valid(const char *fn)
     return 1;
 }
 
+/*
+ * Pick the default CHS geometry of a CompactFlash image: the one whose
+ * whole cylinders cover the most of the image, so that a guest going by
+ * cylinders, heads and sectors can reach every sector it can. An image
+ * whose size divides into cylinders gets a geometry that covers all of it;
+ * on a tie the geometry with the most heads, then sectors, wins, which
+ * keeps 16 heads and 63 sectors for an image that is a multiple of them.
+ */
+static void
+ide_cf_geometry(uint32_t sectors, uint32_t *tracks, uint32_t *hpc, uint32_t *spt)
+{
+    uint64_t best = 0;
+
+    *tracks = 0;
+    *hpc = *spt = 1;
+    for (uint32_t h = 16; h >= 1; h--) {
+        for (uint32_t s = 63; s >= 1; s--) {
+            uint32_t c = sectors / (h * s);
+
+            if (c > 16383)
+                c = 16383;
+            if (((uint64_t) c * h * s) > best) {
+                best    = (uint64_t) c * h * s;
+                *tracks = c;
+                *hpc    = h;
+                *spt    = s;
+            }
+        }
+    }
+}
+
+/*
+ * Heads and sectors per track from a FAT boot sector, if the sector is one.
+ */
+static int
+ide_cf_bpb_geometry(const uint8_t *b, uint32_t *hpc, uint32_t *spt)
+{
+    const uint32_t bps = b[11] | (b[12] << 8);
+    const uint32_t spc = b[13];
+
+    if ((b[510] != 0x55) || (b[511] != 0xaa) || ((b[0] != 0xeb) && (b[0] != 0xe9)) ||
+        (bps != 512) || !spc || (spc & (spc - 1)) || !b[16])
+        return 0;
+    *spt = b[24] | (b[25] << 8);
+    *hpc = b[26] | (b[27] << 8);
+    return 1;
+}
+
+/*
+ * Pick the CHS geometry of a CompactFlash image. Its data was laid out by
+ * the geometry the guest saw, so an image that holds a FAT volume or a
+ * partition table keeps the geometry these record. A blank image gets one
+ * that divides it, see ide_cf_geometry(); any other image, or one whose
+ * recorded geometry is not one an ATA device can report, gets 16 heads and
+ * 63 sectors per track, as before ide_cf_geometry() was added.
+ */
+static void
+ide_cf_image_geometry(ide_cf_t *cf, ide_t *ide)
+{
+    const uint32_t sectors = cf->sectors;
+    uint8_t        b[512];
+    uint8_t        v[512];
+    uint32_t       hpc  = 0;
+    uint32_t       spt  = 0;
+    int            used = 0;
+
+    if (hdd_file_pread(cf->image, b, sizeof(b), 0) != 0)
+        used = 1;
+    else {
+        for (int i = 0; i < 512; i++)
+            used |= b[i];
+    }
+
+    if (!used) {
+        ide_cf_geometry(sectors, &ide->tracks, &ide->hpc, &ide->spt);
+        return;
+    }
+
+    if ((b[510] == 0x55) && (b[511] == 0xaa) && !ide_cf_bpb_geometry(b, &hpc, &spt)) {
+        /* A partition table: the first partition's boot sector, or failing
+           that, where the partition ends, which is on a cylinder boundary. */
+        for (int i = 0; i < 4; i++) {
+            const uint8_t *e     = b + 0x1be + (i * 16);
+            const uint32_t start = e[8] | (e[9] << 8) | (e[10] << 16) | ((uint32_t) e[11] << 24);
+            const uint32_t len   = e[12] | (e[13] << 8) | (e[14] << 16) | ((uint32_t) e[15] << 24);
+
+            if ((e[0] & 0x7f) || !e[4] || !len || (start >= sectors))
+                continue;
+            if ((hdd_file_pread(cf->image, v, sizeof(v), (uint64_t) start * 512) == 0) &&
+                ide_cf_bpb_geometry(v, &hpc, &spt))
+                break;
+            if (!hpc) {
+                hpc = e[5] + 1;
+                spt = e[6] & 0x3f;
+            }
+        }
+    }
+
+    if (!hpc || (hpc > 16) || !spt || (spt > 63) || (sectors < (hpc * spt))) {
+        spt = sectors < 63 ? sectors : 63;
+        hpc = sectors / spt;
+        if (hpc > 16)
+            hpc = 16;
+    }
+
+    const uint32_t cylinders = sectors / (hpc * spt);
+
+    ide->tracks = cylinders > 16383 ? 16383 : cylinders;
+    ide->hpc    = hpc;
+    ide->spt    = spt;
+}
+
 ide_cf_t *
 ide_cf_open(const char *fn, int wp, void (*irq)(int, void *), void *priv)
 {
@@ -4497,11 +4635,7 @@ ide_cf_open(const char *fn, int wp, void (*irq)(int, void *), void *priv)
 
     ide_t *ide = &cf->drive[0];
     ide->type = IDE_HDD;
-    ide->spt = cf->sectors < 63 ? cf->sectors : 63;
-    const uint32_t heads = cf->sectors / ide->spt;
-    ide->hpc = heads < 16 ? heads : 16;
-    const uint32_t cylinders = cf->sectors / (ide->spt * ide->hpc);
-    ide->tracks = cylinders > 16383 ? 16383 : cylinders;
+    ide_cf_image_geometry(cf, ide);
     ide_allocate_buffer(ide);
     ide->sector_buffer = calloc(256, 512);
     if (!ide->buffer || !ide->sector_buffer) {
@@ -4908,11 +5042,34 @@ ide_pc98_init(int board)
     return ide_boards[board];
 }
 
+/* A hardware reset of a PC-98 onboard IDE bank's drives, at power-on or on a
+   restart (hdc_ide_pc9821ap.c): beyond ide_board_reset(), the drives post the
+   power-on diagnostic code (error register 01h), which the IDE BIOS checks
+   before it takes a drive, and drop the geometry and READ/WRITE MULTIPLE
+   block size the last program set. */
 void
 ide_pc98_reset(int board)
 {
-    if ((board >= 0) && (board < 2) && (ide_boards[board] != NULL))
-        ide_board_reset(board);
+    if ((board < 0) || (board >= 2) || (ide_boards[board] == NULL))
+        return;
+
+    ide_board_reset(board);
+
+    for (int d = board << 1; d < ((board << 1) + 2); d++) {
+        ide_t *ide = ide_drives[d];
+
+        if ((ide == NULL) || (ide->type == IDE_NONE) || (ide->type & IDE_SHADOW))
+            continue;
+
+        ide_reset_registers(ide);
+        if (ide->type == IDE_HDD) {
+            ide->cfg_hpc          = ide->hpc;
+            ide->cfg_spt          = ide->spt;
+            ide->params_specified = 0;
+            ide->blocksize        = 0;
+            ide->blockcount       = 0;
+        }
+    }
 }
 
 void
@@ -5341,11 +5498,23 @@ ide_plan(ide_owner_t owners[IDE_BUS_MAX], int mach, const int hdc[], const int s
 
     /* The machine starts first: a chip of its own, then the chipset's IDE on
        the boards the machine has. Some old machines bring theirs up only
-       with the Internal controller selected. */
+       with the Internal controller selected. A non-QUAD machine still has
+       its primary/secondary IDE brought up by its chipset device (e.g. the
+       UMC UM8886AF on the PCChips M919/M915i, which adds its own IDE unit
+       during machine init), so the plan must claim those boards for the
+       machine too; otherwise a PCI IDE card is planned onto the very
+       primary/secondary pair the chipset already owns, and the card's
+       channels end up wired to the onboard drives. */
     if ((m->flags & MACHINE_IDE_QUAD) &&
         (!(m->flags & MACHINE_IDE_INTERNAL) || (hdc[0] == HDC_INTERNAL))) {
         ide_plan_claim(&plan, ide_plan_boards(m->ide_device, 1), m->ide_device, 1, 1);
         for (int board = 0; board < 4; board++) {
+            if (m->flags & (MACHINE_IDE_PRI << board))
+                ide_plan_claim(&plan, 1 << board, NULL, 0, 1);
+        }
+    } else if ((m->flags & MACHINE_IDE_DUAL) &&
+               (!(m->flags & MACHINE_IDE_INTERNAL) || (hdc[0] == HDC_INTERNAL))) {
+        for (int board = 0; board < 2; board++) {
             if (m->flags & (MACHINE_IDE_PRI << board))
                 ide_plan_claim(&plan, 1 << board, NULL, 0, 1);
         }

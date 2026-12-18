@@ -113,6 +113,7 @@ static const struct {
     { &ide_pci_device                       },
     { &ide_pci_2ch_device                   },
     { &pdc20269_device                      },
+    { &pdc20262_device                      },
     { &ide_w83769f_pci_device               }, /* PCI variant? TODO: to add implement W83759 IDE controller */
     { NULL                                  }
     // clang-format on
@@ -228,8 +229,9 @@ hdc_plan(bus_owner_t *owner, int bus, int mach, const int hdc[])
             flag = MACHINE_ESDI;
             break;
         case HDD_BUS_SASI:
-            if (!IS_ARCH(mach, MACHINE_PC98))
+            if (!IS_ARCH(mach, MACHINE_PC98) && !machine_has_flags_64(mach, MACHINE_SASI))
                 return 0;
+            flag = MACHINE_SASI;
             break;
         default:
             return 0;
