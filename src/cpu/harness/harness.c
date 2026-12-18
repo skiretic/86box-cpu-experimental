@@ -514,7 +514,10 @@ model_cpuid_edx(void)
    1992, 3.11); it is drawn from the 486 class on where the part's own book
    lists it (Intel486, Am486, Pentium and its OverDrive's "true Pentium
    processor core", 6x86, 6x86MX, K5, K6, GX1, Pentium Pro and later),
-   and not for the Cx486S, Cx486DX, STPC, Cx5x86, WinChip and Cyrix III,
+   and for the Cx486DLC, whose data sheet lists it (May 1992, table 6-16,
+   PDF p. 138) though it sits below the 486 class in the CPU table; not
+   for the Cx486DRx2 that shares its type, whose book is not here; and
+   not for the Cx486S, Cx486DX, STPC, Cx5x86, WinChip and Cyrix III,
    whose books here do not list their instructions. CMOVcc,
    FCMOVcc and FCOMI from CPUID's CMOV flag, which "supports the CMOVcc
    instruction and, if the FPU feature flag (bit 0) is also set, supports
@@ -592,8 +595,9 @@ model_probe(void)
 
     harness_model.rdtsc   = !!cpu_has_feature(CPU_FEATURE_RDTSC);
     harness_model.mmx     = !!cpu_has_feature(CPU_FEATURE_MMX);
-    harness_model.bswap   = (type >= CPU_i486SX) && (type != CPU_Cx486S) && (type != CPU_Cx486DX) && (type != CPU_STPC) &&
-                            (type != CPU_Cx5x86) && (type != CPU_WINCHIP) && (type != CPU_WINCHIP2) && (type != CPU_CYRIX3S);
+    harness_model.bswap   = ((type == CPU_486DLC) && !strncmp(cpu_f->internal_name, "cx486dlc", 8)) ||
+                            ((type >= CPU_i486SX) && (type != CPU_Cx486S) && (type != CPU_Cx486DX) && (type != CPU_STPC) &&
+                             (type != CPU_Cx5x86) && (type != CPU_WINCHIP) && (type != CPU_WINCHIP2) && (type != CPU_CYRIX3S));
     harness_model.cmov    = !!(edx & (1 << 15)); /* CMOV */
     harness_model.fcmov   = harness_model.cmov && (edx & 1) && hasfpu && (type != CPU_CxGX1); /* and FPU */
     harness_model.x87     = hasfpu;
