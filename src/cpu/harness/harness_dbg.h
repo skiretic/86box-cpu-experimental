@@ -64,6 +64,8 @@ extern int  harness_dbg_differs(const harness_dbg_state_t *a, const harness_dbg_
 extern void harness_dbg_dump(const harness_dbg_state_t *s);
 /* --state-lines: one RUNSTATE line for a run. */
 extern void harness_dbg_state_line(const char *run_name, uint32_t body, const harness_dbg_state_t *s);
+/* The run's name as the one token RUNSTATE lines use. */
+extern void harness_run_token(const char *name, char *tok, size_t size);
 
 /* harness_io.c: io.c's handler table as the harness has it, after every
    hard reset of the machine. */

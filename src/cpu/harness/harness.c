@@ -122,6 +122,7 @@ typedef struct harness_state_t {
     uint64_t stack_hash;  /* over the stack page as the run left it */
     harness_pg_t pg;      /* --pg, --watch: zero without them */
     uint32_t meas[1 + REC_MEAS_NR]; /* the case's measurements, not compared */
+    uint32_t irq13_stalls;          /* --irq13-delay: stalls the watchdog ended, not compared */
     uint8_t  data[HARNESS_PAGE];
     harness_dbg_state_t dbg; /* --dbg-state */
 } harness_state_t;
@@ -389,16 +390,82 @@ harness_smi(void)
     smi_raise();
 }
 
+/* --irq13-delay: guest cycles from FERR# to the IRQ 13 handler, 0 for at
+   once. The watchdog's view of the run: a slice is running, slices so far,
+   stalls it ended. */
+static uint64_t          irq13_delay = 0;
+static pc_timer_t        irq13_timer;
+static pc_timer_t        irq13_guard[2];
+static volatile int      irq13_in_slice;
+static volatile uint32_t irq13_slice_seq;
+static volatile uint32_t irq13_stalls;
+
 /* IRQ 13, which FERR# raises with CR0.NE clear (a 386): served at once, as
    a write to port F0h serves it, whose board latch asserts IGNNE# while
    FERR# is up (cpu.c, cpu_write). There is no interrupt controller here to
    deliver it, and the waiting instruction FERR# holds would be restarted
-   forever without a cycle charged, so the slice would never end. */
+   forever without a cycle charged, so the slice would never end. With
+   --irq13-delay the handler runs that many cycles later, from a timer. */
 void
 harness_irq13(void)
 {
+    if (!fpu_ferr)
+        return;
+    if (!irq13_delay)
+        fpu_ignne = 1;
+    else if (!timer_is_enabled(&irq13_timer))
+        timer_set_delay_u64(&irq13_timer, irq13_delay << 32);
+}
+
+/* --irq13-delay: the timer the IRQ 13 handler runs from, as an IRQ held at
+   the interrupt controller is let in at a later timer tick */
+static void
+irq13_serve(UNUSED(void *priv))
+{
     if (fpu_ferr)
         fpu_ignne = 1;
+}
+
+/* timer_process() reads the list's head after it runs the due timers, and
+   takes a due timer off it only with another one behind it. HLT's idle runs
+   the time on to the next timer, so two that put themselves back a million
+   cycles on keep it from running dry. */
+static void
+irq13_guard_cb(void *priv)
+{
+    timer_set_delay_u64((pc_timer_t *) priv, (uint64_t) 1000000 << 32);
+}
+
+/* A waiting instruction that charges no cycle while it holds never lets the
+   timer come due, and its slice never ends. A slice with no progress for 2 s
+   of host time while FERR# holds the instruction is counted as a stall and
+   ended by raising IGNNE#, as the late IRQ 13 would have. */
+static void *
+irq13_watchdog(UNUSED(void *arg))
+{
+    uint32_t seen = 0;
+    int      idle = 0;
+
+    for (;;) {
+#ifdef _WIN32
+        Sleep(100);
+#else
+        usleep(100000);
+#endif
+        if (irq13_in_slice && fpu_ferr && !fpu_ignne && (irq13_slice_seq == seen)) {
+            if (++idle >= 20) {
+                /* The count is seen before the release: a run that ends
+                   on it captures the stall (capture's acquire fence) */
+                __atomic_add_fetch(&irq13_stalls, 1, __ATOMIC_RELAXED);
+                __atomic_store_n(&fpu_ignne, 1, __ATOMIC_RELEASE);
+                idle = 0;
+            }
+        } else {
+            idle = 0;
+            seen = irq13_slice_seq;
+        }
+    }
+    return NULL;
 }
 
 /* ---- machine --------------------------------------------------------- */
@@ -1110,6 +1177,12 @@ load_case(const harness_case_t *c, int with_code)
     fpu_ignne = 0;
     new_ne    = 0;
     x87_op    = 0;
+    if (irq13_delay) {
+        timer_disable(&irq13_timer);
+        timer_disable(&irq13_guard[0]);
+        timer_disable(&irq13_guard[1]);
+        irq13_stalls = 0;
+    }
     /* The last x87 instruction's pointers, what FNSTENV and FNSAVE store:
        a fresh FPU has none. */
     cpu_state.fpu_cs = 0;
@@ -1240,6 +1313,8 @@ capture(harness_state_t *s, int status)
     harness_dbg_capture(&s->dbg, status);
     harness_pg_capture(&s->pg);
     harness_meas_capture(s->meas);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    s->irq13_stalls = __atomic_load_n(&irq13_stalls, __ATOMIC_RELAXED);
     capture_stray_pages(s);
     /* The stack page is reloaded and not read back into the registers: a
        push that stores the wrong value, or nothing, is seen only here. */
@@ -1277,17 +1352,25 @@ run_until_halt(int dyn)
        otherwise carry over from the previous run or case: every run starts
        with them empty and pays the same fills. */
     flushmmucache();
+    if (irq13_delay) {
+        timer_set_delay_u64(&irq13_guard[0], (uint64_t) 1000000 << 32);
+        timer_set_delay_u64(&irq13_guard[1], (uint64_t) 2000000 << 32);
+    }
     for (;;) {
         cpu_halted   = 0;
-        timer_target = tsc + 1000000; /* no timer is ever due */
+        if (!irq13_delay)
+            timer_target = tsc + 1000000; /* no timer is ever due */
         cycles       = 0;
         cycles_main  = 0;
+        irq13_slice_seq++;
+        irq13_in_slice = 1;
         if (loop_2386)
             exec386_2386(SLICE_INT);
         else if (dyn)
             run_dynarec(SLICE_DYN);
         else
             exec386(SLICE_INT);
+        irq13_in_slice = 0;
         if (x86_was_reset)
             return RUN_RESET;
         if (cpu_halted)
@@ -2001,6 +2084,12 @@ run_case(const harness_case_t *c)
     for (int r = 0; r < nruns; r++) {
         harness_dbg_state_line(run_name[r], body_start, &st[r].dbg);
         harness_pg_state_line(run_name[r], &st[r].pg);
+        if (irq13_delay && !quiet) {
+            char tok[24];
+
+            harness_run_token(run_name[r], tok, sizeof(tok));
+            printf("RUNSTATE %s irq13stall=%08x\n", tok, st[r].irq13_stalls);
+        }
     }
     cur_case = NULL;
     return result | (no_body ? 16 : 0);
@@ -2166,6 +2255,9 @@ usage(void)
             "  --dbg486             the 486 debug registers option on\n"
             "  --ne0                every run starts with CR0.NE clear: an unmasked x87 exception\n"
             "                       is FERR# and IRQ 13, whose handler asserts IGNNE#\n"
+            "  --irq13-delay <n>    the IRQ 13 handler runs n guest cycles after FERR# (1 to 1000000),\n"
+            "                       from a timer; a run held 2 s with no cycle charged is ended\n"
+            "                       and counted (RUNSTATE <run> irq13stall=)\n"
             "  --rom                a 64 KB ROM window at e0000h (external bus, ROM wait states,\n"
             "                       read-only); a hex body's \"@<phys>\" pages there fill it\n"
             "  --mca                the machine has an MCA bus (no ROM prefetch multiply)\n"
@@ -2874,6 +2966,15 @@ main(int argc, char **argv)
             machine_dbg486 = 1;
         } else if (!strcmp(argv[i], "--ne0")) {
             machine_ne0 = 1;
+        } else if (!strcmp(argv[i], "--irq13-delay") && i + 1 < argc) {
+            char         *end;
+            unsigned long v = strtoul(argv[++i], &end, 10);
+
+            if ((end == argv[i]) || *end || (v < 1) || (v > 1000000)) {
+                fprintf(stderr, "--irq13-delay takes 1 to 1000000 cycles\n");
+                return 2;
+            }
+            irq13_delay = v;
         } else if (!strcmp(argv[i], "--rom")) {
             harness_rom = 1;
         } else if (!strcmp(argv[i], "--mca")) {
@@ -2943,6 +3044,18 @@ main(int argc, char **argv)
         harness_dev_setup();
     if (nolink)
         cpu_dyn_block_link = 0;
+    if (irq13_delay) {
+        pthread_t watchdog;
+
+        timer_add(&irq13_timer, irq13_serve, NULL, 0);
+        timer_add(&irq13_guard[0], irq13_guard_cb, &irq13_guard[0], 0);
+        timer_add(&irq13_guard[1], irq13_guard_cb, &irq13_guard[1], 0);
+        if (pthread_create(&watchdog, NULL, irq13_watchdog, NULL)) {
+            fprintf(stderr, "--irq13-delay: no watchdog thread\n");
+            return 2;
+        }
+        pthread_detach(watchdog);
+    }
 
     /* All the classes means all this CPU has; a class it lacks, asked for
        by name, is refused. */

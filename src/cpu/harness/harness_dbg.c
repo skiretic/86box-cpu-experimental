@@ -191,8 +191,8 @@ harness_dbg_dump(const harness_dbg_state_t *s)
 /* The run's name as one token: "interpreter" interp, "mark pass" mark,
    "compile pass" compile, "compile pass N" compileN, "compiled" compiled,
    "compiled 2" compiled2. */
-static void
-run_token(const char *name, char *tok, size_t size)
+void
+harness_run_token(const char *name, char *tok, size_t size)
 {
     if (!strcmp(name, "interpreter"))
         snprintf(tok, size, "interp");
@@ -215,7 +215,7 @@ harness_dbg_state_line(const char *run_name, uint32_t body, const harness_dbg_st
 
     if (!state_lines || !s->captured)
         return;
-    run_token(run_name, tok, sizeof(tok));
+    harness_run_token(run_name, tok, sizeof(tok));
     printf("RUNSTATE %s body=%08x status=%s vector=%08x tos=%08x eip=%08x eflags=%08x", tok, body,
            (s->status < 3) ? status_names[s->status] : "?", s->vector, s->tos, s->eip, s->eflags);
     for (int i = 0; i < 8; i++)
